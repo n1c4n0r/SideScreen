@@ -102,15 +102,15 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @ObservedObject var settings: DisplaySettings
     @ObservedObject var updater = AppUpdater.shared
-    @State private var pane: SettingsPane = .overview
-    @State private var showResetConfirmation = false
-    @State private var headerHovered = false
+    @LocalState private var pane: SettingsPane = .overview
+    @LocalState private var showResetConfirmation = false
+    @LocalState private var headerHovered = false
     // Plain strings for the custom resolution fields: TextField(value:format:)
     // only commits on Return/focus-loss, so clicking Apply read stale values,
     // and .number formatting injected locale grouping separators ("1,200").
-    @State private var customWidthText = ""
-    @State private var customHeightText = ""
-    @State private var daemonEnabled = false
+    @LocalState private var customWidthText = ""
+    @LocalState private var customHeightText = ""
+    @LocalState private var daemonEnabled = false
 
     private var customWidthValue: Int? { Int(customWidthText.trimmingCharacters(in: .whitespaces)) }
     private var customHeightValue: Int? { Int(customHeightText.trimmingCharacters(in: .whitespaces)) }
@@ -1385,7 +1385,7 @@ struct SidebarItem: View {
     let pane: SettingsPane
     let isSelected: Bool
     let action: () -> Void
-    @State private var hovering = false
+    @LocalState private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -1564,8 +1564,8 @@ struct StatusRow: View {
     let status: String
     let color: Color
     var hint: String?
-    @State private var showHint = false
-    @State private var hovering = false
+    @LocalState private var showHint = false
+    @LocalState private var hovering = false
 
     var body: some View {
         HStack {
@@ -1608,7 +1608,7 @@ struct ResolutionRow: View {
     let resolution: String
     let isSelected: Bool
     let action: () -> Void
-    @State private var isHovered = false
+    @LocalState private var isHovered = false
 
     var body: some View {
         Button(action: action) {
@@ -1638,7 +1638,7 @@ struct BitrateButton: View {
     let currentValue: Int
     let disabled: Bool
     let action: () -> Void
-    @State private var isHovered = false
+    @LocalState private var isHovered = false
 
     var isSelected: Bool { currentValue == value }
 
@@ -1675,7 +1675,7 @@ struct RotationButton: View {
     let label: String
     let isSelected: Bool
     let action: () -> Void
-    @State private var isHovered = false
+    @LocalState private var isHovered = false
 
     var body: some View {
         Button(action: action) {
@@ -2058,17 +2058,17 @@ class ConstrainedWindow: NSWindow {
 struct WirelessSection: View {
     @ObservedObject var settings: DisplaySettings
     let pairedDeviceStore: PairedDeviceStore
-    @State private var qrImage: NSImage?
+    @LocalState private var qrImage: NSImage?
     /// What the QR on screen encodes, so it is only redrawn when that changes.
-    @State private var qrURL = ""
+    @LocalState private var qrURL = ""
     /// The Mac's VPN addresses the QR carries next to the LAN address.
-    @State private var vpnAddresses: [String] = []
-    @State private var pairedDevices: [PairedDevice] = []
-    @State private var showResetConfirm = false
+    @LocalState private var vpnAddresses: [String] = []
+    @LocalState private var pairedDevices: [PairedDevice] = []
+    @LocalState private var showResetConfirm = false
     /// Used to force the relative-time labels to recompute every tick even when
     /// the underlying lastConnected timestamp hasn't changed (e.g. while a
     /// device is disconnected and we still want "5 minutes ago" to count up).
-    @State private var nowTick: Date = Date()
+    @LocalState private var nowTick: Date = Date()
 
     var body: some View {
         VStack(spacing: 12) {
