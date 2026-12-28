@@ -1761,6 +1761,9 @@ class DisplaySettings: ObservableObject {
     @Published var audioEnabled: Bool {
         didSet { save("audioEnabled", audioEnabled) }
     }
+    @Published var remoteEnabled: Bool {
+        didSet { save("remoteEnabled", remoteEnabled) }
+    }
     @Published var connectionMode: ConnectionMode {
         didSet { save("connectionMode", connectionMode.rawValue) }
     }
@@ -1773,6 +1776,9 @@ class DisplaySettings: ObservableObject {
 
     // Runtime state (not persisted)
     @Published var displayCreated = false
+    /// Puerto local del servidor para RemoteAccess; nil si está parado o va por cable.
+    @Published var relayPort: UInt16?
+    @Published var remoteStatus = RemoteAccess.Status.off
     @Published var clientConnected = false
     /// Device name of the wireless client currently streaming (nil when none).
     /// WirelessSection reads this to show a "Connected" badge on the matching row.
@@ -1818,6 +1824,7 @@ class DisplaySettings: ObservableObject {
         self.customHeight = defaults.object(forKey: keyPrefix + "customHeight") as? Int ?? 1200
         self.touchEnabled = defaults.object(forKey: keyPrefix + "touchEnabled") as? Bool ?? true
         self.audioEnabled = defaults.bool(forKey: keyPrefix + "audioEnabled")
+        self.remoteEnabled = defaults.bool(forKey: keyPrefix + "remoteEnabled")
         let modeRaw = defaults.string(forKey: keyPrefix + "connectionMode") ?? ConnectionMode.usb.rawValue
         self.connectionMode = ConnectionMode(rawValue: modeRaw) ?? .usb
         self.autoStartStreamingOnLaunch = defaults.object(forKey: keyPrefix + "autoStartStreamingOnLaunch") as? Bool ?? false
@@ -1928,7 +1935,7 @@ class DisplaySettings: ObservableObject {
     func resetToDefaults() {
         let keys = ["resolution", "refreshRate", "hiDPI", "bitrate", "quality",
                     "gamingBoost", "port", "rotation", "flipHorizontal", "flipVertical", "showAllResolutions",
-                    "customWidth", "customHeight", "touchEnabled", "audioEnabled", "autoStartStreamingOnLaunch", "startupMode"]
+                    "customWidth", "customHeight", "touchEnabled", "audioEnabled", "remoteEnabled", "autoStartStreamingOnLaunch", "startupMode"]
         for key in keys {
             defaults.removeObject(forKey: keyPrefix + key)
         }
@@ -1948,6 +1955,7 @@ class DisplaySettings: ObservableObject {
         customHeight = 1200
         touchEnabled = true
         audioEnabled = false
+        remoteEnabled = false
         autoStartStreamingOnLaunch = false
         startupMode = .usb
 
@@ -2140,6 +2148,24 @@ struct WirelessSection: View {
                 .frame(maxWidth: .infinity)
             }
 
+            FrostedGroupBox(title: "Remote Access", icon: "globe") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Connect from outside your home")
+                                .font(.system(size: 12, weight: .medium))
+                            Text("Uses a free Tailscale account. Nothing else to install.")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Toggle("", isOn: $settings.remoteEnabled)
+                            .labelsHidden()
+                    }
+                    if settings.remoteEnabled { remoteStatusRow }
+                }
+            }
+
             FrostedGroupBox(
                 title: "Paired Devices (\(pairedDevices.count))",
                 icon: "ipad.and.iphone",
@@ -2208,6 +2234,7 @@ struct WirelessSection: View {
         // two-parameter form requires macOS 14 and would block Ventura.
         // Deprecation is a compile-time warning only on Xcode 15+ SDKs.
         .onChange(of: settings.port) { _ in refreshQR() }
+        .onChange(of: settings.remoteStatus) { _ in refreshQR() }
         .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { now in
             nowTick = now
             refreshPaired()
@@ -2226,13 +2253,45 @@ struct WirelessSection: View {
         }
     }
 
+    @ViewBuilder
+    private var remoteStatusRow: some View {
+        switch settings.remoteStatus {
+        case .off:
+            remoteText("Click Start at the top to turn it on.", .secondary)
+        case .starting:
+            remoteText("Connecting…", .secondary)
+        case .needsLogin(let url):
+            HStack {
+                remoteText("Sign in once to add this Mac to your account.", .orange)
+                Spacer()
+                Button("Sign In…") { NSWorkspace.shared.open(url) }
+                    .controlSize(.small)
+            }
+        case .needsApproval:
+            remoteText("Waiting for approval in your Tailscale admin console.", .orange)
+        case .running(let ip):
+            remoteText("Ready (\(ip)). Scan the QR again so the tablet learns this address.", .green)
+        case .failed(let message):
+            remoteText("Not available: \(message)", .red)
+        }
+    }
+
+    private func remoteText(_ text: String, _ color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 10))
+            .foregroundColor(color)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     private func refreshQR() {
         let token = WirelessAuth.loadOrCreate()
         let interfaces = LANAddressResolver.ipv4Interfaces()
         let host = LANAddressResolver.primary(in: interfaces) ?? "0.0.0.0"
         let vpn = LANAddressResolver.vpnAddresses(in: interfaces)
         let name = Host.current().localizedName ?? "Mac"
-        let url = PairingURL.build(host: host, port: settings.port, token: token, name: name, altHosts: vpn)
+        var remoteHost: String?
+        if case .running(let ip) = settings.remoteStatus { remoteHost = ip }
+        let url = PairingURL.build(host: host, port: settings.port, token: token, name: name, altHosts: vpn, remoteHost: remoteHost)
         guard url != qrURL || qrImage == nil else { return }
         qrURL = url
         vpnAddresses = vpn

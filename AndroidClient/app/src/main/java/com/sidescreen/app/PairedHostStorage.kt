@@ -15,11 +15,13 @@ class PairedHostStorage(context: Context) {
         val macName: String,
         /** Other addresses of the same Mac from the QR (its VPN address, for one). */
         val altHosts: List<String> = emptyList(),
+        /** Dirección del Mac para llegar desde fuera de casa, ver [RemoteTunnel]. */
+        val remoteHost: String? = null,
     ) {
         override fun equals(other: Any?): Boolean {
             if (other !is Entry) return false
             return host == other.host && port == other.port && macName == other.macName &&
-                altHosts == other.altHosts && token.contentEquals(other.token)
+                altHosts == other.altHosts && remoteHost == other.remoteHost && token.contentEquals(other.token)
         }
 
         override fun hashCode(): Int =
@@ -38,6 +40,7 @@ class PairedHostStorage(context: Context) {
             .putString("token_b64", Base64.encodeToString(entry.token, Base64.NO_WRAP or Base64.NO_PADDING))
             .putString("mac_name", entry.macName)
             .putString("alt_hosts", entry.altHosts.joinToString(","))
+            .putString("remote_host", entry.remoteHost)
             .apply()
     }
 
@@ -54,7 +57,8 @@ class PairedHostStorage(context: Context) {
         if (token.size != 32) return null
         val macName = prefs.getString("mac_name", null) ?: "Mac"
         val altHosts = PairingURL.parseAltHosts(prefs.getString("alt_hosts", null), host)
-        return Entry(host, port, token, macName, altHosts)
+        val remoteHost = PairingURL.parseRemoteHost(prefs.getString("remote_host", null))
+        return Entry(host, port, token, macName, altHosts, remoteHost)
     }
 
     fun clear() {

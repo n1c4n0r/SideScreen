@@ -62,3 +62,7 @@ temp/
 
 # Local ktlint binary (CI downloads its own)
 AndroidClient/ktlint
+
+# Puente compilado (scripts/build_remote.sh)
+AndroidClient/app/src/main/jniLibs/
+remote/out/

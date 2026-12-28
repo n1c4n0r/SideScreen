@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [teclado-android]
-    paths: ['MacHost/**', 'scripts/build_mac.sh', '.github/workflows/build-teclado-mac.yml']
+    paths: ['MacHost/**', 'remote/**', 'scripts/**', '.github/workflows/build-teclado-mac.yml']
 
 permissions:
   contents: read
@@ -20,6 +20,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: remote/go.mod
+          cache-dependency-path: remote/go.sum
       - run: ./scripts/build_mac.sh
       - uses: actions/upload-artifact@v4
         with:

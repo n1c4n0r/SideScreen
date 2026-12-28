@@ -186,6 +186,11 @@ class StreamingServer {
     private let port: UInt16
     private var listener: NWListener?
     private var connection: NWConnection?
+    private var relayListener: NWListener?
+    /// La conexión actual llega de fuera de casa, a través de RemoteAccess.
+    private var connectionIsRelayed = false
+    /// Puerto local que espera las conexiones de RemoteAccess.
+    var onRelayReady: ((UInt16) -> Void)?
     var onClientConnected: (() -> Void)?
     var onClientDisconnected: (() -> Void)?
     /// Fired once per connection during protocol startup, BEFORE the display
@@ -312,14 +317,7 @@ class StreamingServer {
 
         let newListener: NWListener
         do {
-            let params = NWParameters.tcp
-            params.allowLocalEndpointReuse = true
-
-            // Optimize TCP for low-latency streaming
-            if let tcpOptions = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
-                tcpOptions.noDelay = true  // Disable Nagle's algorithm
-            }
-
+            let params = Self.makeTCPParameters()
             newListener = try NWListener(using: params, on: NWEndpoint.Port(integerLiteral: port))
         } catch {
             debugLog("Failed to start server: \(error)")
@@ -376,6 +374,7 @@ class StreamingServer {
         do {
             try await startupGate.wait()
             try Task.checkCancellation()
+            if expectedAuthToken != nil { startRelay() }
         } catch {
             newListener.cancel()
             if listener === newListener {
@@ -386,7 +385,39 @@ class StreamingServer {
         }
     }
 
-    private func handleConnection(_ newConnection: NWConnection) {
+    private static func makeTCPParameters() -> NWParameters {
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+
+        // Optimize TCP for low-latency streaming
+        if let tcpOptions = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
+            tcpOptions.noDelay = true  // Disable Nagle's algorithm
+        }
+        return params
+    }
+
+    /// Puerta aparte, solo para este Mac, por la que entra lo que llega de
+    /// fuera de casa (RemoteAccess). Por el puerto normal se confundiría con
+    /// el cable, que no pide contraseña.
+    private func startRelay() {
+        let params = Self.makeTCPParameters()
+        params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        guard let relay = try? NWListener(using: params) else {
+            debugLog("Failed to create the remote access listener")
+            return
+        }
+        relayListener = relay
+        relay.newConnectionHandler = { [weak self] newConnection in
+            self?.handleConnection(newConnection, relayed: true)
+        }
+        relay.stateUpdateHandler = { [weak self, weak relay] state in
+            guard case .ready = state, let port = relay?.port?.rawValue else { return }
+            self?.onRelayReady?(port)
+        }
+        relay.start(queue: networkQueue)
+    }
+
+    private func handleConnection(_ newConnection: NWConnection, relayed: Bool = false) {
         debugLog("New connection incoming...")
 
         // Clean up old connection properly
@@ -396,6 +427,7 @@ class StreamingServer {
         }
 
         connectionReady = false
+        connectionIsRelayed = relayed
         clientSupportsFrameMetadata = false
         clientIsAvcOnly = false
         clientDecodeLimits = nil
@@ -437,7 +469,7 @@ class StreamingServer {
     }
 
     private func onConnectionReady(_ conn: NWConnection) {
-        if conn.endpoint.isLoopback {
+        if conn.endpoint.isLoopback, !connectionIsRelayed {
             debugLog("Client connected via loopback (USB) — skipping auth")
             beginExistingProtocol(on: conn)
             return
@@ -452,7 +484,7 @@ class StreamingServer {
     }
 
     private func beginExistingProtocol(on conn: NWConnection) {
-        let isRemote = !conn.endpoint.isLoopback && Self.isOverVPN(conn)
+        let isRemote = connectionIsRelayed || (!conn.endpoint.isLoopback && Self.isOverVPN(conn))
         pacer.reset(connection: ObjectIdentifier(conn), isRemote: isRemote)
         pacer.onLimitChanged = { [weak self] kbps in
             debugLog("Connection limit: \(kbps) kbps")
@@ -1140,7 +1172,9 @@ class StreamingServer {
 
         connection?.cancel()
         listener?.cancel()
+        relayListener?.cancel()
         connection = nil
         listener = nil
+        relayListener = nil
     }
 }

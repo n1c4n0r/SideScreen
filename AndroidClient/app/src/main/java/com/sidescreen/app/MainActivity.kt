@@ -1471,6 +1471,15 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    private fun openSignInPage(url: String) {
+        wirelessController.onSignInNeeded()
+        try {
+            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        } catch (_: android.content.ActivityNotFoundException) {
+            log("No browser to sign in with")
+        }
+    }
+
     private fun connectWireless(
         host: String,
         port: Int,
@@ -1483,7 +1492,10 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 log("Connecting wirelessly to $host:$port...")
-                streamClient = StreamClient(host, port, applicationContext, altHosts)
+                // Un emparejamiento con código no trae dirección remota.
+                val remoteHost = pairedHostStorage.load()?.takeIf { it.host == host }?.remoteHost
+                streamClient = StreamClient(host, port, applicationContext, altHosts, remoteHost)
+                streamClient?.onSignInNeeded = { url -> runOnUiThread { openSignInPage(url) } }
                 setupStreamClientCallbacks()
                 streamClient?.connectWireless(token, deviceName)
                 // NOTE: onConnectSuccess is fired from the onConnectionStatus(true)

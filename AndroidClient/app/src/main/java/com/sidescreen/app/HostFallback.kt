@@ -35,16 +35,20 @@ object HostFallback {
     /**
      * @param vpnActive a VPN is up on the tablet. Without one the other
      *   addresses cannot answer, and the LAN address keeps its full timeout.
+     * @param remoteHost the Mac's address for [RemoteTunnel], which needs no VPN.
+     *   Last, because it is the slowest to start.
      */
     fun plan(
         host: String,
         altHosts: List<String>,
         vpnActive: Boolean,
         hostOnOwnSubnet: Boolean,
+        remoteHost: String? = null,
     ): List<Attempt> {
-        if (altHosts.isEmpty() || !vpnActive) return listOf(Attempt(host, FULL_TIMEOUT_MS))
+        val others = (if (vpnActive) altHosts else emptyList()) + listOfNotNull(remoteHost)
+        if (others.isEmpty()) return listOf(Attempt(host, FULL_TIMEOUT_MS))
         val first = Attempt(host, if (hostOnOwnSubnet) SAME_SUBNET_TIMEOUT_MS else OTHER_SUBNET_TIMEOUT_MS)
-        return listOf(first) + altHosts.map { Attempt(it, FULL_TIMEOUT_MS) }
+        return listOf(first) + others.map { Attempt(it, FULL_TIMEOUT_MS) }
     }
 
     /**

@@ -9,6 +9,10 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 VERSION=$(cat "$ROOT_DIR/VERSION" | tr -d '[:space:]')
 echo "Building version $VERSION..."
 
+REMOTE_BIN="$(mktemp -d)/sidescreen-remote"
+echo "Building remote access helper..."
+"$ROOT_DIR/scripts/build_remote.sh" mac "$REMOTE_BIN"
+
 cd "$ROOT_DIR/MacHost"
 
 # Kill running instance
@@ -45,6 +49,7 @@ mkdir -p "$APP_DIR/Contents/Resources"
 
 # Copy universal binary
 cp .build/release-universal/SideScreen "$APP_DIR/Contents/MacOS/"
+cp "$REMOTE_BIN" "$APP_DIR/Contents/MacOS/sidescreen-remote"
 
 # Sparkle (auto-update) ships as a framework next to the binary
 mkdir -p "$APP_DIR/Contents/Frameworks"

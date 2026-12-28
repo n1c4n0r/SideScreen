@@ -26,5 +26,10 @@ if [ -d "$SPARKLE" ]; then
   codesign "${FLAGS[@]}" --sign "$IDENTITY" "$SPARKLE"
 fi
 
+REMOTE="$APP/Contents/MacOS/sidescreen-remote"
+if [ -f "$REMOTE" ]; then
+  codesign "${FLAGS[@]}" --sign "$IDENTITY" "$REMOTE"
+fi
+
 codesign "${FLAGS[@]}" --sign "$IDENTITY" --entitlements "$ENTITLEMENTS" "$APP"
 codesign --verify --strict --verbose=2 "$APP"

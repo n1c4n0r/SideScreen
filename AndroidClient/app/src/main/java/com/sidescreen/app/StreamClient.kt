@@ -26,7 +26,13 @@ class StreamClient(
     private val context: Context,
     /** Other addresses of the same Mac (wireless only): tried after [host], see [HostFallback]. */
     private val altHosts: List<String> = emptyList(),
+    /** Dirección del Mac para llegar desde fuera de casa (solo inalámbrico), ver [RemoteTunnel]. */
+    private val remoteHost: String? = null,
 ) {
+    /** Hay que abrir esta página en el navegador para poder conectar desde fuera de casa. */
+    var onSignInNeeded: ((url: String) -> Unit)? = null
+    private val remoteTunnel = RemoteTunnel(context) { onSignInNeeded?.invoke(it) }
+
     /** The address the wireless connection actually went to: [host] or one of [altHosts]. */
     @Volatile
     var connectedHost: String = host
@@ -213,6 +219,16 @@ class StreamClient(
         }
     }
 
+    private fun openRemoteSocket(remoteHost: String): Socket {
+        try {
+            val localPort = remoteTunnel.open("$remoteHost:$port")
+            return Socket("127.0.0.1", localPort).apply { tcpNoDelay = true }
+        } catch (e: Exception) {
+            remoteTunnel.close()
+            throw e as? IOException ?: IOException(e)
+        }
+    }
+
     /** [openWirelessSocket] for any of the Mac's addresses; failures come out as they are. */
     private fun openSocket(
         host: String,
@@ -376,6 +392,7 @@ class StreamClient(
                 hostOnOwnSubnet =
                     runCatching { wifiNetworkReaching(java.net.InetAddress.getByName(host)) != null }
                         .getOrDefault(false),
+                remoteHost = remoteHost,
             )
         Log.i(
             TAG,
@@ -385,9 +402,12 @@ class StreamClient(
 
         val won =
             try {
-                HostFallback.connect(plan) { openSocket(it.host, it.timeoutMs) }
+                HostFallback.connect(plan) {
+                    if (it.host == remoteHost) openRemoteSocket(it.host) else openSocket(it.host, it.timeoutMs)
+                }
             } catch (e: IOException) {
                 Log.e(TAG, "connectWireless: no address answered: ${e.javaClass.simpleName}: ${e.message}")
+                remoteTunnel.close()
                 throw WirelessConnectError.NetworkUnreachable
             }
         val s = won.connection
@@ -430,7 +450,8 @@ class StreamClient(
                 s.close()
             } catch (_: IOException) {
             }
-            throw WirelessConnectError.ProtocolError
+            // De fuera de casa, un cierre aquí es que Side Screen no está en marcha en el Mac.
+            throw if (won.host == remoteHost) WirelessConnectError.NetworkUnreachable else WirelessConnectError.ProtocolError
         }
 
         val status =
@@ -887,6 +908,7 @@ class StreamClient(
     }
 
     private fun cleanup() {
+        remoteTunnel.close()
         audioPlayer.release()
         try {
             outputStream?.close()

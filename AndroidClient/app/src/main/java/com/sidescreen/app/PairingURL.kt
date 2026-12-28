@@ -11,6 +11,8 @@ object PairingURL {
         val macName: String,
         /** Other addresses of the same Mac (its VPN address, for one), tried next to [host]. */
         val altHosts: List<String> = emptyList(),
+        /** Dirección del Mac para llegar desde fuera de casa, ver [RemoteTunnel]. */
+        val remoteHost: String? = null,
     )
 
     private const val MAX_ALT_HOSTS = 4
@@ -32,6 +34,8 @@ object PairingURL {
             .distinct()
             .take(MAX_ALT_HOSTS)
 
+    fun parseRemoteHost(raw: String?): String? = raw?.takeIf { HOST_PATTERN.matches(it) }
+
     fun parse(url: String): Parsed? {
         val uri =
             try {
@@ -51,6 +55,13 @@ object PairingURL {
             }
         if (token.size != 32) return null
         val name = uri.getQueryParameter("name") ?: "Mac"
-        return Parsed(host, port, token, name, parseAltHosts(uri.getQueryParameter("alt"), host))
+        return Parsed(
+            host,
+            port,
+            token,
+            name,
+            parseAltHosts(uri.getQueryParameter("alt"), host),
+            parseRemoteHost(uri.getQueryParameter("remote")),
+        )
     }
 }

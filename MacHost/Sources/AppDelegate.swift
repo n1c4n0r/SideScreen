@@ -49,6 +49,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var streamingServer: StreamingServer?
     var screenCapture: ScreenCapture?
     private let audioCapture = AudioCapture()
+    private let remoteAccess = RemoteAccess()
     var virtualDisplayManager: VirtualDisplayManager?
     var settings = DisplaySettings()
     var settingsWindow: SettingsWindowController?
@@ -267,6 +268,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .dropFirst()
             .sink { [weak self] enabled in
                 self?.streamingServer?.touchEnabled = enabled
+            }
+            .store(in: &cancellables)
+
+        remoteAccess.onStatus = { [weak self] status in
+            self?.settings.remoteStatus = status
+        }
+        settings.$remoteEnabled
+            .combineLatest(settings.$relayPort)
+            .map { enabled, relayPort in enabled ? relayPort : nil }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] relayPort in
+                guard let self else { return }
+                self.remoteAccess.update(port: self.settings.port, relayPort: relayPort)
             }
             .store(in: &cancellables)
 
@@ -623,6 +638,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
             }
+            streamingServer?.onRelayReady = { [weak self] port in
+                Task { @MainActor in
+                    self?.settings.relayPort = port
+                }
+            }
             configureDisplayGeometry(on: streamingServer, for: manager)
             streamingServer?.onPrepareForClient = { [weak self] key, name in
                 guard let self = self, let key = key else { return true }
@@ -929,6 +949,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         currentWirelessDevice = nil
 
         settings.isRunning = false
+        settings.relayPort = nil
         settings.displayCreated = false
         settings.clientConnected = false
         settings.currentWirelessDevice = nil

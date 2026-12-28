@@ -12,6 +12,20 @@ class HostFallbackTest {
     private val vpn = "100.79.145.96"
 
     @Test
+    fun `the remote address goes last and needs no vpn`() {
+        val plan =
+            HostFallback.plan(
+                lan,
+                listOf(vpn),
+                vpnActive = false,
+                hostOnOwnSubnet = false,
+                remoteHost = "100.64.0.9",
+            )
+        assertEquals(listOf(lan, "100.64.0.9"), plan.map { it.host })
+        assertEquals(HostFallback.OTHER_SUBNET_TIMEOUT_MS, plan.first().timeoutMs)
+    }
+
+    @Test
     fun `no other address means the old single attempt`() {
         val plan = HostFallback.plan(lan, emptyList(), vpnActive = true, hostOnOwnSubnet = true)
         assertEquals(listOf(HostFallback.Attempt(lan, HostFallback.FULL_TIMEOUT_MS)), plan)

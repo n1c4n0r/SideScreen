@@ -142,7 +142,15 @@ class WirelessTabController(
     fun onScanResult(url: String) {
         val parsed = PairingURL.parse(url) ?: return
         val deviceName = defaultDeviceName(activity)
-        val entry = PairedHostStorage.Entry(parsed.host, parsed.port, parsed.token, parsed.macName, parsed.altHosts)
+        val entry =
+            PairedHostStorage.Entry(
+                parsed.host,
+                parsed.port,
+                parsed.token,
+                parsed.macName,
+                parsed.altHosts,
+                parsed.remoteHost,
+            )
         storage.save(entry)
         showConnecting("Connecting to ${parsed.macName}", entry.addressLabel)
         onConnectRequested(parsed.host, parsed.port, parsed.token, deviceName, parsed.macName, parsed.altHosts)
@@ -174,8 +182,8 @@ class WirelessTabController(
                         "No response from ${cached.macName} at ${cached.addressLabel}.\n\n" +
                             "The Mac may have switched WiFi networks, changed its port, or is not " +
                             "running. Open SideScreen on the Mac and scan the new QR to re-pair.\n\n" +
-                            "Using a VPN such as Tailscale? Tap \"Enter code instead\" and type the " +
-                            "Mac's VPN address."
+                            "Away from home? Turn on Remote Access in Side Screen on the Mac and scan " +
+                            "the QR once."
                     } else {
                         "No response from your Mac. Make sure both devices are on the same WiFi " +
                             "and the Mac app is running, then scan the QR again."
@@ -209,6 +217,9 @@ class WirelessTabController(
         views.connectingSubtitle.text = subtitle
         transition(State.CONNECTING)
     }
+
+    /** Primera conexión desde fuera de casa: falta iniciar sesión en el navegador. */
+    fun onSignInNeeded() = showConnecting("Sign in to connect", "Finish in the browser, then come back here.")
 
     fun onConnectSuccess(
         macName: String,

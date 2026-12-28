@@ -72,6 +72,14 @@ android {
         jvmTarget = "11"
     }
 
+    packaging {
+        jniLibs {
+            // El puente de RemoteTunnel es un programa: hay que extraerlo para ejecutarlo.
+            useLegacyPackaging = true
+            keepDebugSymbols += "**/libsidescreen_remote.so"
+        }
+    }
+
     buildFeatures {
         viewBinding = true
     }
