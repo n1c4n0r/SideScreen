@@ -8,7 +8,7 @@ on:
     paths: ['remote/**', '.github/workflows/build-remote.yml']
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   remote:
@@ -23,12 +23,15 @@ jobs:
           go-version-file: remote/go.mod
           cache-dependency-path: remote/go.mod
       - run: go mod tidy
-      - uses: actions/upload-artifact@v4
-        with:
-          name: go-mod
-          path: |
-            remote/go.mod
-            remote/go.sum
+      # Guarda las versiones exactas de las dependencias cuando cambian.
+      - run: |
+          if [ -n "$(git status --porcelain .)" ]; then
+            git config user.name github-actions
+            git config user.email github-actions@users.noreply.github.com
+            git add go.mod go.sum
+            git commit -m "Fija las dependencias del puente"
+            git push
+          fi
       - run: go vet ./... && go test -count=1 -v -timeout 5m ./...
       - run: |
           CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o out/android-arm64 .
