@@ -1,10 +1,11 @@
-# Compila las dos apps y las deja como descargas de la ejecución.
+# Compila la app Android y la deja como descarga de la ejecución.
 name: Build teclado
 
 on:
   workflow_dispatch:
   push:
     branches: [teclado-android]
+    paths: ['AndroidClient/**']
 
 permissions:
   contents: read
@@ -26,16 +27,3 @@ jobs:
         with:
           name: SideScreen-teclado-android
           path: AndroidClient/app/build/outputs/apk/debug/app-debug.apk
-
-  mac:
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
-      # Informativo: si falla una prueba, la app se compila igual.
-      - run: cd MacHost && swift test
-        continue-on-error: true
-      - run: ./scripts/build_mac.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SideScreen-teclado-mac
-          path: SideScreen-*-mac-universal.dmg

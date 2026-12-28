@@ -1,0 +1,30 @@
+# Compila la app del Mac y la deja como descarga de la ejecución.
+name: Build teclado Mac
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [teclado-android]
+    paths: ['MacHost/**', 'scripts/build_mac.sh', '.github/workflows/build-teclado-mac.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    strategy:
+      # Dos versiones a la vez: basta con que GitHub tenga libre una.
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/build_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SideScreen-teclado-${{ matrix.os }}
+          path: SideScreen-*-mac-universal.dmg
+      # Informativo: si falla una prueba, la app ya está compilada.
+      - run: cd MacHost && swift test
+        continue-on-error: true
