@@ -22,9 +22,14 @@ rm -rf .build
 
 # Build fresh (Universal Binary: arm64 + x86_64). One invocation with both
 # --arch flags: separate builds overwrite each other on the Swift 6 .build layout.
-echo "Building macOS Host (universal)..."
-swift build -c release --arch arm64 --arch x86_64
-BIN_DIR=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)
+# SIDESCREEN_NATIVE=1: solo para este Mac; así basta con las Command Line Tools, sin Xcode.
+ARCH_FLAGS=(--arch arm64 --arch x86_64)
+if [ -n "${SIDESCREEN_NATIVE:-}" ]; then
+    ARCH_FLAGS=(--arch "$(uname -m)")
+fi
+echo "Building macOS Host (${ARCH_FLAGS[*]})..."
+swift build -c release "${ARCH_FLAGS[@]}"
+BIN_DIR=$(swift build -c release "${ARCH_FLAGS[@]}" --show-bin-path)
 mkdir -p ".build/release-universal"
 cp "$BIN_DIR/SideScreen" .build/release-universal/SideScreen
 lipo -archs .build/release-universal/SideScreen
