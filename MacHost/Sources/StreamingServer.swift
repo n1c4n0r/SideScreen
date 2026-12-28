@@ -48,6 +48,8 @@ private enum WireMessage {
     /// Server→client: Int32 byte count + sound in AudioFormat. Sent ONLY to
     /// clients that sent clientSupportsAudio.
     static let audio: UInt8 = 42
+    /// Client→server, payload-free: one video frame arrived whole.
+    static let frameReceived: UInt8 = 43
 }
 
 private extension String {
@@ -194,6 +196,9 @@ class StreamingServer {
     var onTouchEvent: ((Float, Float, Int, Int, Float, Float) -> Void)?
     var onKeyboardInput: ((KeyboardWire.Message) -> Void)?
     var onStats: ((Double, Double) -> Void)?
+    let pacer = LinkPacer()
+    /// Bitrate limit of the connection: nil at home, set through a VPN.
+    var onLinkLimit: ((Int?) -> Void)?
     var onKeyframeRequested: ((Bool) -> Void)?
     // Whether host wants to receive touch events from client. Ping/pong is
     // handled regardless. When false, incoming touch frames are dropped
@@ -447,6 +452,13 @@ class StreamingServer {
     }
 
     private func beginExistingProtocol(on conn: NWConnection) {
+        let isRemote = !conn.endpoint.isLoopback && Self.isOverVPN(conn)
+        pacer.reset(connection: ObjectIdentifier(conn), isRemote: isRemote)
+        pacer.onLimitChanged = { [weak self] kbps in
+            debugLog("Connection limit: \(kbps) kbps")
+            self?.onLinkLimit?(kbps)
+        }
+        onLinkLimit?(pacer.limitKbps)
         startReceivingTouch()
 
         // Give new clients a short chance to opt in before the first frame.
@@ -914,6 +926,10 @@ class StreamingServer {
                     if connectionReady { sendDesktopGeometry() }
                 }
 
+            case WireMessage.frameReceived:
+                consumeInputBytes(1)
+                pacer.frameConfirmed(now: DispatchTime.now().uptimeNanoseconds)
+
             case WireMessage.clientSupportsAudio:
                 // Payload-free opt-in, like type 12.
                 consumeInputBytes(1)
@@ -998,6 +1014,7 @@ class StreamingServer {
     func sendAudio(_ chunk: Data) {
         guard clientSupportsAudio, connectionReady, !isStopped, let connection = connection else { return }
         // On a congested network, skip sound rather than add to the queue.
+        guard !pacer.isLate(now: DispatchTime.now().uptimeNanoseconds) else { return }
         let accepted = pendingAudio.withLock { pending -> Bool in
             guard pending < Self.maxPendingAudio else { return false }
             pending += 1
@@ -1028,13 +1045,18 @@ class StreamingServer {
             debugLog("First keyframe sent to new client")
         }
 
-        // No frame-age dropping or backpressure — send everything immediately.
-        // The encode queue depth limit (2 pending) in ScreenCapture handles flow control.
+        // Every encoded frame must go out: the next ones build on it. Flow
+        // control happens before encoding (LinkPacer, in ScreenCapture).
         frameQueue.async { [weak self] in
             guard let self = self else { return }
 
             let packet = self.makeFramePacket(data, timestamp: timestamp, isKeyframe: isKeyframe)
 
+            self.pacer.frameSent(
+                connection: ObjectIdentifier(connection),
+                bytes: packet.count,
+                now: DispatchTime.now().uptimeNanoseconds
+            )
             connection.send(content: packet, completion: .contentProcessed { error in
                 if error != nil {
                     self.droppedFrames += 1

@@ -78,6 +78,9 @@ class ScreenCapture {
     private var encodeQueue: DispatchQueue?
     private var pendingEncodes: Int32 = 0
     private var lastPixelBuffer: CVPixelBuffer?
+    /// Newest frame LinkPacer held back, sent as soon as there is room, so the
+    /// tablet never stays on an old picture when the screen stops changing.
+    private let heldFrame = OSAllocatedUnfairLock<CVPixelBuffer?>(uncheckedState: nil)
 
     /// Callback when capture method changes (e.g. SCStream → CGDisplayStream fallback)
     var onCaptureMethodChanged: ((String) -> Void)?
@@ -406,6 +409,7 @@ class ScreenCapture {
 
             if let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
                 self.lastPixelBuffer = imageBuffer
+                guard self.admitOrHold(imageBuffer) else { return }
                 OSAtomicIncrement32(&self.pendingEncodes)
                 queue.async {
                     self.encoder?.encode(pixelBuffer: imageBuffer, presentationTimeStamp: pts)
@@ -419,6 +423,52 @@ class ScreenCapture {
                 }
             }
         }
+    }
+
+    // MARK: - Pacing
+
+    /// True to encode `frame` now; otherwise it is kept and sent later.
+    private func admitOrHold(_ frame: CVPixelBuffer) -> Bool {
+        guard let pacer = currentServer?.pacer else { return true }
+        if pacer.admit(now: DispatchTime.now().uptimeNanoseconds) {
+            heldFrame.withLockUnchecked { $0 = nil }
+            return true
+        }
+        let retryScheduled = heldFrame.withLockUnchecked { held -> Bool in
+            let wasHolding = held != nil
+            held = frame
+            return wasHolding
+        }
+        if !retryScheduled { scheduleHeldFrame() }
+        return false
+    }
+
+    private func scheduleHeldFrame() {
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(15)) { [weak self] in
+            guard let self, self.isStreaming, let pacer = self.currentServer?.pacer else {
+                self?.heldFrame.withLockUnchecked { $0 = nil }
+                return
+            }
+            // Nil when a newer frame went out in the meantime.
+            guard self.heldFrame.withLockUnchecked({ $0 != nil }) else { return }
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard pacer.admit(now: now) else {
+                self.scheduleHeldFrame()
+                return
+            }
+            let frame = self.heldFrame.withLockUnchecked { held -> CVPixelBuffer? in
+                defer { held = nil }
+                return held
+            }
+            guard let frame else { return }
+            let pts = CMTime(value: CMTimeValue(now / 1000), timescale: 1_000_000)
+            self.encoder?.encode(pixelBuffer: frame, presentationTimeStamp: pts)
+        }
+    }
+
+    /// Bitrate limit for the current connection (nil at home).
+    func setLinkLimit(kbps: Int?) {
+        encoder?.setLinkLimit(kbps: kbps)
     }
 
     // MARK: - Start streaming
@@ -440,7 +490,7 @@ class ScreenCapture {
 
         let (width, height) = encodeSize(for: codec)
 
-        encoder = VideoEncoder(width: width, height: height, codec: codec, bitrateMbps: bitrateMbps, quality: quality, gamingBoost: gamingBoost, frameRate: frameRate)
+        encoder = VideoEncoder(width: width, height: height, codec: codec, bitrateMbps: bitrateMbps, quality: quality, gamingBoost: gamingBoost, frameRate: frameRate, linkLimitKbps: server?.pacer.limitKbps)
         encoder?.onEncodedFrame = { [weak server] data, timestamp, isKeyframe in
             server?.sendFrame(data, timestamp: timestamp, isKeyframe: isKeyframe)
         }
@@ -711,6 +761,8 @@ class ScreenCapture {
 
                 guard cvReturn == kCVReturnSuccess, let pb = unmanagedPB?.takeRetainedValue() else { return }
 
+                guard self.admitOrHold(pb) else { return }
+
                 // Use CMClock for accurate timestamps instead of raw Mach time
                 let pts = CMClockGetTime(CMClockGetHostTimeClock())
                 self.encoder?.encode(pixelBuffer: pb, presentationTimeStamp: pts)
@@ -779,7 +831,7 @@ class ScreenCapture {
     private func rebuildEncoder() {
         let (width, height) = encodeSize(for: codec)
         let server = currentServer
-        let newEncoder = VideoEncoder(width: width, height: height, codec: codec, bitrateMbps: currentBitrateMbps, quality: currentQuality, gamingBoost: currentGamingBoost, frameRate: currentFrameRate)
+        let newEncoder = VideoEncoder(width: width, height: height, codec: codec, bitrateMbps: currentBitrateMbps, quality: currentQuality, gamingBoost: currentGamingBoost, frameRate: currentFrameRate, linkLimitKbps: server?.pacer.limitKbps)
         newEncoder.onEncodedFrame = { [weak server] data, timestamp, isKeyframe in
             server?.sendFrame(data, timestamp: timestamp, isKeyframe: isKeyframe)
         }

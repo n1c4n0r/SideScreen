@@ -33,8 +33,11 @@ class VideoEncoder {
     private var quality: String = "medium"
     private var gamingBoost: Bool = false
     private var frameRate: Int = 60
+    /// Bitrate limit away from home (LinkPacer), nil on the local network.
+    private var linkLimitKbps: Int?
+    private var lastPresentationTime = CMTime.invalid
     private let stateLock = OSAllocatedUnfairLock(initialState: EncoderState())
-    init(width: Int, height: Int, codec: StreamCodec = .hevc, bitrateMbps: Int = 20, quality: String = "ultralow", gamingBoost: Bool = false, frameRate: Int = 60) {
+    init(width: Int, height: Int, codec: StreamCodec = .hevc, bitrateMbps: Int = 20, quality: String = "ultralow", gamingBoost: Bool = false, frameRate: Int = 60, linkLimitKbps: Int? = nil) {
         self.width = width
         self.height = height
         self.codec = codec
@@ -42,6 +45,7 @@ class VideoEncoder {
         self.quality = gamingBoost ? "ultralow" : quality
         self.gamingBoost = gamingBoost
         self.frameRate = frameRate
+        self.linkLimitKbps = linkLimitKbps
         setupCompressionSession()
     }
 
@@ -88,6 +92,25 @@ class VideoEncoder {
             return
         }
 
+        rebuildSession()
+    }
+
+    /// Follow the connection. Safe from any thread. A new limit applies live;
+    /// switching between home and away rebuilds the session.
+    func setLinkLimit(kbps: Int?) {
+        sessionQueue.async { [weak self] in
+            guard let self, kbps != self.linkLimitKbps else { return }
+            let modeChanged = (kbps == nil) != (self.linkLimitKbps == nil)
+            self.linkLimitKbps = kbps
+            if !modeChanged, let session = self.compressionSession {
+                self.setAverageBitRate(on: session)
+            } else {
+                self.rebuildSession()
+            }
+        }
+    }
+
+    private func rebuildSession() {
         // Drain pending frames before invalidation
         if let session = compressionSession {
             VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
@@ -99,6 +122,12 @@ class VideoEncoder {
 
     @discardableResult
     private func setAverageBitRate(on session: VTCompressionSession) -> OSStatus {
+        if let linkLimitKbps {
+            // A hard cap too: a burst the connection cannot carry becomes delay.
+            let bytesPerSecond = linkLimitKbps * 1_000 / 8
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [bytesPerSecond * 3 / 2, 1] as CFArray)
+            return VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: (linkLimitKbps * 1_000) as CFNumber)
+        }
         let bitrateBps = Self.averageBitRateBps(bitrateMbps: bitrateMbps, gamingBoost: gamingBoost)
         return VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: bitrateBps as CFNumber)
     }
@@ -163,8 +192,10 @@ class VideoEncoder {
         // starving Mac WindowServer with encoder load. Short-GOP IPP gives 99% of
         // the resilience (frame loss recovery within 1 second) at a fraction of
         // the per-frame cost. TCP over USB-C rarely drops, so 1s GOP is safe.
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: frameRate as CFNumber)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: 1.0 as CFNumber)
+        // Away from home keyframes are most of the data and TCP loses nothing: one every 10s.
+        let keyframeSeconds = linkLimitKbps == nil ? 1 : 10
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: (frameRate * keyframeSeconds) as CFNumber)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: Double(keyframeSeconds) as CFNumber)
 
         // Critical for low latency - NO frame reordering (no B-frames)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
@@ -231,6 +262,14 @@ class VideoEncoder {
         guard let session = compressionSession else { return }
 
         let duration = CMTime(value: 1, timescale: CMTimeScale(frameRate))
+
+        // A replayed frame is stamped "now", which can be past the capture
+        // time of the next one. The encoder wants them in order.
+        var presentationTimeStamp = presentationTimeStamp
+        if lastPresentationTime.isValid, presentationTimeStamp <= lastPresentationTime {
+            presentationTimeStamp = lastPresentationTime + CMTime(value: 1, timescale: 1_000_000)
+        }
+        lastPresentationTime = presentationTimeStamp
 
         // Use system uptime clock — MUST match DispatchTime.now().uptimeNanoseconds
         let captureNanos = DispatchTime.now().uptimeNanoseconds

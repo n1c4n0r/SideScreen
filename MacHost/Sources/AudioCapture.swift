@@ -137,7 +137,8 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate {
                 ? AudioFormat.pcm16(interleaved: left)
                 : AudioFormat.pcm16(left: left, right: left)
         }
-        if let data = chunk, !data.isEmpty {
+        // Silence is not worth the traffic: the tablet just waits.
+        if let data = chunk, data.contains(where: { $0 != 0 }) {
             onAudio(data)
         }
     }

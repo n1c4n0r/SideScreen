@@ -820,6 +820,7 @@ class StreamClient(
 
         val frameData = acquireBuffer(frameSize)
         input.readFully(frameData, 0, frameSize)
+        confirmFrame()
 
         if (!hasMetadata && !isKeyframe) {
             isKeyframe = isSyncFrame(frameData, frameSize, streamCodecIsHevc)
@@ -846,6 +847,16 @@ class StreamClient(
             releaseBuffer(frameData)
         }
         updateStats(frameSize)
+    }
+
+    /** Tells the Mac this frame arrived, so it never sends faster than the network delivers. */
+    private fun confirmFrame() {
+        touchScope.launch {
+            try {
+                socket?.getOutputStream()?.write(MESSAGE_FRAME_RECEIVED)
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun checkKeyframeFreshness(
@@ -913,7 +924,7 @@ class StreamClient(
         private const val PAIRING_READ_TIMEOUT_MS = 10_000
 
         private const val KEYFRAME_REQUEST_INTERVAL_NS = 500_000_000L
-        private const val KEYFRAME_STALE_INTERVAL_NS = 1_500_000_000L
+        private const val KEYFRAME_STALE_INTERVAL_NS = 15_000_000_000L // the Mac sends one every 10 s through a VPN
         private const val MESSAGE_VIDEO_FRAME = 0
         private const val MESSAGE_VIDEO_FRAME_WITH_METADATA = 6
         private const val MESSAGE_KEYFRAME_REQUEST = 7
@@ -928,6 +939,7 @@ class StreamClient(
         private const val MESSAGE_KEYBOARD = 40
         private const val MESSAGE_CLIENT_SUPPORTS_AUDIO = 41
         private const val MESSAGE_AUDIO = 42
+        private const val MESSAGE_FRAME_RECEIVED = 43
         private const val MAX_AUDIO_SIZE = 1024 * 1024
         private const val FRAME_FLAG_KEYFRAME = 1
         private const val KEYFRAME_REQUEST_FLAG_FORCE = 1
