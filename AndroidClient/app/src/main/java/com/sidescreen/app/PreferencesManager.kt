@@ -32,6 +32,14 @@ class PreferencesManager(
         get() = prefs.getFloat("settings_y", -1f)
         set(value) = prefs.edit().putFloat("settings_y", value).apply()
 
+    var keyboardButtonX: Float
+        get() = prefs.getFloat("keyboard_x", -1f)
+        set(value) = prefs.edit().putFloat("keyboard_x", value).apply()
+
+    var keyboardButtonY: Float
+        get() = prefs.getFloat("keyboard_y", -1f)
+        set(value) = prefs.edit().putFloat("keyboard_y", value).apply()
+
     // Corner position: 0=bottom-right, 1=bottom-left, 2=top-right, 3=top-left
     var settingsButtonCorner: Int
         get() = prefs.getInt("settings_corner", 0)

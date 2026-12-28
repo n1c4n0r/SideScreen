@@ -663,6 +663,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.handleTouch(x: x, y: y, action: action, pointerCount: pointerCount, x2: x2, y2: y2)
             }
 
+            streamingServer?.onKeyboardInput = { [weak self] message in
+                self?.handleKeyboard(message)
+            }
+
             streamingServer?.onStats = { [weak self] fps, mbps in
                 let captured = self
                 Task { @MainActor in
@@ -986,6 +990,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             handleOneFingerTouch(at: p1, action: action)
         }
+    }
+
+    // MARK: - Keyboard Entry Point
+
+    func handleKeyboard(_ message: KeyboardWire.Message) {
+        guard settings.touchEnabled, AXIsProcessTrusted() else { return }
+        KeyboardInjector.inject(message, source: eventSource)
     }
 
     // MARK: - 1-Finger Gesture State Machine

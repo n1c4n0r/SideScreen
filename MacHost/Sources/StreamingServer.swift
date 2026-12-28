@@ -40,6 +40,9 @@ private enum WireMessage {
     /// BEFORE type 8, so the host knows which profile to apply before the
     /// display config goes out.
     static let clientIdentity: UInt8 = 18
+    /// Client→server, variable payload (KeyboardWire, every byte high-bit
+    /// set): text or a key typed on the tablet's keyboard.
+    static let keyboard: UInt8 = 40
 }
 
 private extension String {
@@ -184,6 +187,7 @@ class StreamingServer {
     var onCodecNegotiated: ((StreamCodec) -> Void)?
     // Touch callback: (x1, y1, action, pointerCount, x2, y2)
     var onTouchEvent: ((Float, Float, Int, Int, Float, Float) -> Void)?
+    var onKeyboardInput: ((KeyboardWire.Message) -> Void)?
     var onStats: ((Double, Double) -> Void)?
     var onKeyframeRequested: ((Bool) -> Void)?
     // Whether host wants to receive touch events from client. Ping/pong is
@@ -752,6 +756,25 @@ class StreamingServer {
                 // this touch frame so coalesced ping/keyframe messages survive.
                 if touchEnabled {
                     handleTouchMessage(message, pointerCount: pointerCount)
+                }
+
+            case WireMessage.keyboard:
+                // Type + kind + modifiers + count + count × 3 bytes.
+                guard inputBuffer.count >= 1 + KeyboardWire.headerLength else { return }
+                guard let payloadLength = KeyboardWire.payloadLength(countByte: inputByte(at: 3)) else {
+                    debugLog("Malformed keyboard count byte — ignoring")
+                    consumeInputBytes(1)
+                    continue
+                }
+                guard inputBuffer.count >= 1 + payloadLength else { return }
+
+                let payload = [UInt8](inputBuffer.dropFirst().prefix(payloadLength))
+                consumeInputBytes(1 + payloadLength)
+                // The "Touch Input" setting covers all remote control, keys included.
+                if touchEnabled, let message = KeyboardWire.decode(payload) {
+                    DispatchQueue.main.async {
+                        self.onKeyboardInput?(message)
+                    }
                 }
 
             case WireMessage.ping:

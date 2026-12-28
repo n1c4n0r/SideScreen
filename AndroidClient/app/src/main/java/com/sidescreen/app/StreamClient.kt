@@ -678,6 +678,30 @@ class StreamClient(
         }
     }
 
+    fun sendKeyboardText(
+        text: String,
+        modifiers: Int,
+    ) = sendKeyboard(KeyboardWire.encodeText(text, modifiers))
+
+    fun sendKeyboardKey(
+        keyCode: Int,
+        modifiers: Int,
+    ) = sendKeyboard(listOf(KeyboardWire.encodeKey(keyCode, modifiers)))
+
+    private fun sendKeyboard(payloads: List<ByteArray>) {
+        if (!isConnected) return
+        // Same single thread as touches, so taps and keys arrive in order.
+        touchScope.launch {
+            try {
+                socket?.getOutputStream()?.let { out ->
+                    payloads.forEach { out.write(byteArrayOf(MESSAGE_KEYBOARD.toByte()) + it) }
+                    out.flush()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     // Callback for latency measurement (round-trip ping/pong)
     var onLatencyMeasured: ((Double) -> Unit)? = null
 
@@ -882,6 +906,7 @@ class StreamClient(
         private const val MESSAGE_DESKTOP_GEOMETRY = 13
         private const val MESSAGE_CLIENT_DECODER_LIMIT_TABLE = 14
         private const val MESSAGE_CLIENT_IDENTITY = 18 // 15–17 reserved
+        private const val MESSAGE_KEYBOARD = 40
         private const val FRAME_FLAG_KEYFRAME = 1
         private const val KEYFRAME_REQUEST_FLAG_FORCE = 1
 

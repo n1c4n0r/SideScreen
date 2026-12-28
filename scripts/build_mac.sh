@@ -84,7 +84,7 @@ cat > "$APP_DIR/Contents/Info.plist" << EOF
     <key>SUPublicEDKey</key>
     <string>7bJdS/tTNvOEUEobUTrH7IxJsg/FBZcmSHyzY4ZU97I=</string>
     <key>SUEnableAutomaticChecks</key>
-    <true/>
+    <false/>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>

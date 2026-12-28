@@ -27,6 +27,7 @@ import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -56,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     private val cameraPerm by lazy { CameraPermissionManager(this) }
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: PreferencesManager
+    private lateinit var keyboardOverlay: KeyboardOverlay
     private var videoDecoder: VideoDecoder? = null
     private var streamClient: StreamClient? = null
 
@@ -132,6 +134,7 @@ class MainActivity : AppCompatActivity() {
         setupUI()
         setupDraggableOverlay()
         setupSettingsButton()
+        setupKeyboardOverlay()
         restoreOverlayPosition()
         restoreSettingsButtonPosition()
         startChecklistUpdates()
@@ -899,6 +902,30 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun setupKeyboardOverlay() {
+        // The video keeps its size under the keyboard; KeyboardOverlay moves it when needed.
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        keyboardOverlay =
+            KeyboardOverlay(
+                context = this,
+                sendText = { text, modifiers -> streamClient?.sendKeyboardText(text, modifiers) },
+                sendKey = { keyCode, modifiers -> streamClient?.sendKeyboardKey(keyCode, modifiers) },
+                shiftVideo = { pixels ->
+                    binding.surfaceView.translationY = -pixels
+                    binding.textureView.translationY = -pixels
+                },
+                loadPosition = { prefs.keyboardButtonX to prefs.keyboardButtonY },
+                savePosition = { x, y ->
+                    prefs.keyboardButtonX = x
+                    prefs.keyboardButtonY = y
+                },
+            )
+        addContentView(
+            keyboardOverlay,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
+        )
+    }
+
     /** Streaming-time visibility of the settings icon, honoring the hide preference. */
     private fun applySettingsButtonVisibility() {
         binding.settingsButton.visibility =
@@ -1243,6 +1270,7 @@ class MainActivity : AppCompatActivity() {
         streamClient?.onConnectionStatus = { connected ->
             runOnUiThread {
                 isConnected = connected
+                keyboardOverlay.setActive(connected)
                 reviewPrompter.onConnectionChanged(connected)
                 if (connected) {
                     updateStatus("Connected - Streaming active")
@@ -1514,6 +1542,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         // Update connection state flag
                         isConnected = connected
+                        keyboardOverlay.setActive(connected)
                         reviewPrompter.onConnectionChanged(connected)
 
                         if (connected) {
@@ -1708,6 +1737,7 @@ class MainActivity : AppCompatActivity() {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                keyboardOverlay.lastTouchY = event.y
                 inputPredictor.reset()
                 inputPredictor.addSample(x, y)
                 streamClient?.sendTouch(x, y, 0, pointerCount, x2, y2)
