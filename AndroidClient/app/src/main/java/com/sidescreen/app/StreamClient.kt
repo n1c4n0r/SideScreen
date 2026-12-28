@@ -126,6 +126,7 @@ class StreamClient(
         }
     private val touchDispatcher = touchExecutor.asCoroutineDispatcher()
     private val touchScope = CoroutineScope(touchDispatcher)
+    private val audioPlayer = AudioPlayer()
 
     suspend fun connect() =
         withContext(Dispatchers.IO) {
@@ -142,6 +143,7 @@ class StreamClient(
                 advertiseAvcOnlyIfNeeded() // MUST precede type 8: type 8 can trigger the server's early protocol finish
                 advertiseDecoderLimits() // Also before type 8, for the same reason
                 advertiseDesktopGeometrySupport() // Likewise
+                advertiseAudioSupport() // Likewise
                 advertiseIdentity() // Likewise: the Mac picks this tablet's profile when type 8 lands
                 advertiseFrameMetadataSupport()
                 isConnected = true
@@ -451,6 +453,7 @@ class StreamClient(
                 advertiseAvcOnlyIfNeeded() // MUST precede type 8: type 8 can trigger the server's early protocol finish
                 advertiseDecoderLimits() // Also before type 8, for the same reason
                 advertiseDesktopGeometrySupport() // Likewise
+                advertiseAudioSupport() // Likewise
                 advertiseIdentity() // Likewise: the Mac picks this tablet's profile when type 8 lands
                 advertiseFrameMetadataSupport()
                 isConnected = true
@@ -480,6 +483,13 @@ class StreamClient(
             out.writeByte(MESSAGE_CLIENT_SUPPORTS_DESKTOP_GEOMETRY)
             out.flush()
             diagLog("Advertised desktop-geometry support")
+        }
+    }
+
+    private fun advertiseAudioSupport() {
+        outputStream?.let { out ->
+            out.writeByte(MESSAGE_CLIENT_SUPPORTS_AUDIO)
+            out.flush()
         }
     }
 
@@ -617,6 +627,14 @@ class StreamClient(
                             val dh = input.readInt()
                             diagLog("Desktop geometry: ${dw}x$dh")
                             onDesktopSize?.invoke(dw, dh)
+                        }
+
+                        MESSAGE_AUDIO -> {
+                            val size = input.readInt()
+                            if (size <= 0 || size > MAX_AUDIO_SIZE) throw IOException("Invalid audio size: $size")
+                            val chunk = ByteArray(size)
+                            input.readFully(chunk)
+                            audioPlayer.play(chunk)
                         }
 
                         MESSAGE_CODEC_SELECTED -> {
@@ -858,6 +876,7 @@ class StreamClient(
     }
 
     private fun cleanup() {
+        audioPlayer.release()
         try {
             outputStream?.close()
             inputStream?.close()
@@ -907,6 +926,9 @@ class StreamClient(
         private const val MESSAGE_CLIENT_DECODER_LIMIT_TABLE = 14
         private const val MESSAGE_CLIENT_IDENTITY = 18 // 15–17 reserved
         private const val MESSAGE_KEYBOARD = 40
+        private const val MESSAGE_CLIENT_SUPPORTS_AUDIO = 41
+        private const val MESSAGE_AUDIO = 42
+        private const val MAX_AUDIO_SIZE = 1024 * 1024
         private const val FRAME_FLAG_KEYFRAME = 1
         private const val KEYFRAME_REQUEST_FLAG_FORCE = 1
 

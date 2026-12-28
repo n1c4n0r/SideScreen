@@ -1009,8 +1009,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var audioPane: some View {
-        // Sound to the tablet is part of SideScreen Pro: shown, not selectable.
-        FrostedGroupBox(title: "Audio", icon: "speaker.wave.2", content: {
+        FrostedGroupBox(title: "Audio", icon: "speaker.wave.2") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -1021,16 +1020,15 @@ struct SettingsView: View {
                             .foregroundColor(.secondary)
                     }
                     Spacer()
-                    Toggle("", isOn: .constant(false))
+                    Toggle("", isOn: $settings.audioEnabled)
                         .labelsHidden()
-                        .disabled(true)
                 }
-                Text("Sound to the tablet is part of SideScreen Pro.")
+                Text("The Mac keeps playing too. Mute it to hear the tablet only.")
                     .font(.system(size: 10))
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }, trailing: { ProBadge() })
+        }
     }
 
     @ViewBuilder
@@ -1760,6 +1758,9 @@ class DisplaySettings: ObservableObject {
     @Published var touchEnabled: Bool {
         didSet { save("touchEnabled", touchEnabled) }
     }
+    @Published var audioEnabled: Bool {
+        didSet { save("audioEnabled", audioEnabled) }
+    }
     @Published var connectionMode: ConnectionMode {
         didSet { save("connectionMode", connectionMode.rawValue) }
     }
@@ -1816,6 +1817,7 @@ class DisplaySettings: ObservableObject {
         self.customWidth = defaults.object(forKey: keyPrefix + "customWidth") as? Int ?? 1920
         self.customHeight = defaults.object(forKey: keyPrefix + "customHeight") as? Int ?? 1200
         self.touchEnabled = defaults.object(forKey: keyPrefix + "touchEnabled") as? Bool ?? true
+        self.audioEnabled = defaults.bool(forKey: keyPrefix + "audioEnabled")
         let modeRaw = defaults.string(forKey: keyPrefix + "connectionMode") ?? ConnectionMode.usb.rawValue
         self.connectionMode = ConnectionMode(rawValue: modeRaw) ?? .usb
         self.autoStartStreamingOnLaunch = defaults.object(forKey: keyPrefix + "autoStartStreamingOnLaunch") as? Bool ?? false
@@ -1926,7 +1928,7 @@ class DisplaySettings: ObservableObject {
     func resetToDefaults() {
         let keys = ["resolution", "refreshRate", "hiDPI", "bitrate", "quality",
                     "gamingBoost", "port", "rotation", "flipHorizontal", "flipVertical", "showAllResolutions",
-                    "customWidth", "customHeight", "touchEnabled", "autoStartStreamingOnLaunch", "startupMode"]
+                    "customWidth", "customHeight", "touchEnabled", "audioEnabled", "autoStartStreamingOnLaunch", "startupMode"]
         for key in keys {
             defaults.removeObject(forKey: keyPrefix + key)
         }
@@ -1945,6 +1947,7 @@ class DisplaySettings: ObservableObject {
         customWidth = 1920
         customHeight = 1200
         touchEnabled = true
+        audioEnabled = false
         autoStartStreamingOnLaunch = false
         startupMode = .usb
 

@@ -43,6 +43,11 @@ private enum WireMessage {
     /// Client→server, variable payload (KeyboardWire, every byte high-bit
     /// set): text or a key typed on the tablet's keyboard.
     static let keyboard: UInt8 = 40
+    /// Client→server, payload-free: "I can play audio".
+    static let clientSupportsAudio: UInt8 = 41
+    /// Server→client: Int32 byte count + sound in AudioFormat. Sent ONLY to
+    /// clients that sent clientSupportsAudio.
+    static let audio: UInt8 = 42
 }
 
 private extension String {
@@ -270,6 +275,10 @@ class StreamingServer {
     private(set) var clientDecodeLimitTable: [Int: (width: Int, height: Int)]?
     /// Set when the client opts in via type 12. Gates desktopGeometry sends.
     private var clientSupportsDesktopGeometry = false
+    private var clientSupportsAudio = false
+    /// Chunks handed to the connection and not sent yet.
+    private let pendingAudio = OSAllocatedUnfairLock(initialState: 0)
+    private static let maxPendingAudio = 10
     /// Type 18 identity of the connected client, if it sent one.
     private var clientIdentity: DeviceIdentity?
     /// Name from the wireless auth handshake (nil over USB).
@@ -387,6 +396,7 @@ class StreamingServer {
         clientDecodeLimits = nil
         clientDecodeLimitTable = nil
         clientSupportsDesktopGeometry = false
+        clientSupportsAudio = false
         clientIdentity = nil
         handshakeDeviceName = nil
         startupPrepared = false
@@ -904,6 +914,12 @@ class StreamingServer {
                     if connectionReady { sendDesktopGeometry() }
                 }
 
+            case WireMessage.clientSupportsAudio:
+                // Payload-free opt-in, like type 12.
+                consumeInputBytes(1)
+                clientSupportsAudio = true
+                debugLog("Client can play audio")
+
             case WireMessage.clientIdentity:
                 // Type + DeviceIdentityCodec payload (32-byte UUID, count
                 // byte, 2×count name bytes; all high-bit). Sent BEFORE type 8
@@ -977,6 +993,25 @@ class StreamingServer {
     private func consumeInputBytes(_ count: Int) {
         let endIndex = inputBuffer.index(inputBuffer.startIndex, offsetBy: count)
         inputBuffer.removeSubrange(inputBuffer.startIndex..<endIndex)
+    }
+
+    func sendAudio(_ chunk: Data) {
+        guard clientSupportsAudio, connectionReady, !isStopped, let connection = connection else { return }
+        // On a congested network, skip sound rather than add to the queue.
+        let accepted = pendingAudio.withLock { pending -> Bool in
+            guard pending < Self.maxPendingAudio else { return false }
+            pending += 1
+            return true
+        }
+        guard accepted else { return }
+
+        var packet = Data(capacity: chunk.count + 5)
+        packet.append(WireMessage.audio)
+        appendFrameSize(chunk.count, to: &packet)
+        packet.append(chunk)
+        connection.send(content: packet, completion: .contentProcessed { [weak self] _ in
+            self?.pendingAudio.withLock { $0 -= 1 }
+        })
     }
 
     func sendFrame(_ data: Data, timestamp: UInt64, isKeyframe: Bool = false) {

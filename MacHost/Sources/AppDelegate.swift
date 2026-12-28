@@ -48,6 +48,7 @@ struct GestureThresholds {
 class AppDelegate: NSObject, NSApplicationDelegate {
     var streamingServer: StreamingServer?
     var screenCapture: ScreenCapture?
+    private let audioCapture = AudioCapture()
     var virtualDisplayManager: VirtualDisplayManager?
     var settings = DisplaySettings()
     var settingsWindow: SettingsWindowController?
@@ -266,6 +267,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .dropFirst()
             .sink { [weak self] enabled in
                 self?.streamingServer?.touchEnabled = enabled
+            }
+            .store(in: &cancellables)
+
+        // Capture sound only while a tablet is there to play it.
+        audioCapture.onAudio = { [weak self] chunk in
+            self?.streamingServer?.sendAudio(chunk)
+        }
+        settings.$audioEnabled
+            .combineLatest(settings.$clientConnected)
+            .map { $0 && $1 }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] active in
+                self?.audioCapture.setActive(active)
             }
             .store(in: &cancellables)
 
