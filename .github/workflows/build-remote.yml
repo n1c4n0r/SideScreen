@@ -1,0 +1,37 @@
+# Prueba el puente para usar Side Screen fuera de casa y lo compila para las dos apps.
+name: Build remote
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [teclado-android]
+    paths: ['remote/**', '.github/workflows/build-remote.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  remote:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: remote
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: remote/go.mod
+          cache-dependency-path: remote/go.mod
+      - run: go mod tidy
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-mod
+          path: |
+            remote/go.mod
+            remote/go.sum
+      - run: go vet ./... && go test -count=1 -v -timeout 5m ./...
+      - run: |
+          CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o out/android-arm64 .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o out/darwin-arm64 .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o out/darwin-amd64 .
+          ls -la out && file out/*
