@@ -11,8 +11,13 @@
          landscape-only devices. The scanner is optional, so say so. -->
     <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
 
+    <!-- En una tele se maneja con el mando. -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+
     <application
         android:allowBackup="true"
+        android:banner="@drawable/tv_banner"
         android:icon="@mipmap/ic_launcher"
         android:label="Side Screen"
         android:theme="@style/AppTheme"
@@ -21,11 +26,12 @@
         <activity
             android:name=".MainActivity"
             android:screenOrientation="fullUser"
-            android:configChanges="orientation|screenSize|screenLayout"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
 

@@ -451,7 +451,8 @@ class StreamClient(
             } catch (_: IOException) {
             }
             // De fuera de casa, un cierre aquí es que Side Screen no está en marcha en el Mac.
-            throw if (won.host == remoteHost) WirelessConnectError.NetworkUnreachable else WirelessConnectError.ProtocolError
+            if (won.host == remoteHost) throw WirelessConnectError.NetworkUnreachable
+            throw WirelessConnectError.ProtocolError
         }
 
         val status =

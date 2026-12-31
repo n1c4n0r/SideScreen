@@ -38,6 +38,8 @@ class KeyboardOverlay(
     private val shiftVideo: (Float) -> Unit,
     private val loadPosition: () -> Pair<Float, Float>,
     private val savePosition: (Float, Float) -> Unit,
+    /** En una tele el teclado se abre con el mando. */
+    showButton: Boolean = true,
 ) : FrameLayout(context) {
     /** Vertical position of the last touch on the video, in video-view pixels. */
     var lastTouchY = 0f
@@ -66,6 +68,7 @@ class KeyboardOverlay(
         fillStrip()
         strip.visibility = View.GONE
         visibility = View.GONE
+        if (!showButton) button.visibility = View.GONE
     }
 
     /** Show the button while streaming; hide everything otherwise. */
@@ -134,7 +137,7 @@ class KeyboardOverlay(
 
     // ==================== Opening and closing ====================
 
-    private fun toggleKeyboard() {
+    fun toggleKeyboard() {
         if (imeVisible) {
             closeKeyboard()
         } else {

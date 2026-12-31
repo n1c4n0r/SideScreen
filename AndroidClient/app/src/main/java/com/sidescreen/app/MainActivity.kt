@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -58,6 +59,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: PreferencesManager
     private lateinit var keyboardOverlay: KeyboardOverlay
+
+    /** Solo en una tele. */
+    private var tvPointer: TvPointer? = null
     private var videoDecoder: VideoDecoder? = null
     private var streamClient: StreamClient? = null
 
@@ -135,6 +139,7 @@ class MainActivity : AppCompatActivity() {
         setupDraggableOverlay()
         setupSettingsButton()
         setupKeyboardOverlay()
+        if (TvPointer.isTv(this)) setupTv()
         restoreOverlayPosition()
         restoreSettingsButtonPosition()
         startChecklistUpdates()
@@ -697,6 +702,7 @@ class MainActivity : AppCompatActivity() {
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 
         val view = dialog.findViewById<View>(android.R.id.content)
+        if (tvPointer != null) TvPointer.highlightFocus(view)
         val showStatsSwitch = view.findViewById<SwitchMaterial>(R.id.showStatsSwitch)
         val hideSettingsSwitch = view.findViewById<SwitchMaterial>(R.id.hideSettingsSwitch)
         val opacitySlider = view.findViewById<Slider>(R.id.opacitySlider)
@@ -886,7 +892,9 @@ class MainActivity : AppCompatActivity() {
             this,
             object : androidx.activity.OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (isStreamingUi && prefs.hideSettingsButton &&
+                    if (tvPointer != null && isStreamingUi) {
+                        showSettingsDialog()
+                    } else if (isStreamingUi && prefs.hideSettingsButton &&
                         binding.settingsButton.visibility != View.VISIBLE
                     ) {
                         revealSettingsButtonTemporarily()
@@ -900,6 +908,54 @@ class MainActivity : AppCompatActivity() {
                 }
             },
         )
+    }
+
+    private fun setupTv() {
+        val pointer =
+            TvPointer(
+                context = this,
+                sendTouch = { x, y, action ->
+                    streamClient?.sendTouch(
+                        if (displayFlipHorizontal) 1f - x else x,
+                        if (displayFlipVertical) 1f - y else y,
+                        action,
+                    )
+                },
+                openKeyboard = {
+                    keyboardOverlay.lastTouchY = (tvPointer?.pointerY ?: 0f) * binding.surfaceView.height
+                    keyboardOverlay.toggleKeyboard()
+                },
+                sendSpace = { streamClient?.sendKeyboardText(" ", 0) },
+            )
+        pointer.visibility = View.GONE
+        addContentView(
+            pointer,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
+        )
+        tvPointer = pointer
+
+        // Una tele no tiene cable al Mac ni cámara para el QR.
+        prefs.connectionMode = ConnectionMode.WIRELESS
+        binding.modeToggleGroup.visibility = View.GONE
+        binding.wirelessScanButton.visibility = View.GONE
+        binding.wirelessRescanButton.visibility = View.GONE
+        TvPointer.highlightFocus(binding.root)
+    }
+
+    private fun showTvHelp() {
+        if (tvPointer == null) return
+        android.widget.Toast
+            .makeText(
+                this,
+                "Arrows: move · OK: click (hold: right click) · ⏪ ⏩: scroll · ☰: keyboard · Back: options",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val pointer = tvPointer
+        if (pointer != null && isConnected && !demoActive && pointer.handleKey(event)) return true
+        return super.dispatchKeyEvent(event)
     }
 
     private fun setupKeyboardOverlay() {
@@ -919,6 +975,7 @@ class MainActivity : AppCompatActivity() {
                     prefs.keyboardButtonX = x
                     prefs.keyboardButtonY = y
                 },
+                showButton = !TvPointer.isTv(this),
             )
         addContentView(
             keyboardOverlay,
@@ -1271,6 +1328,8 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 isConnected = connected
                 keyboardOverlay.setActive(connected)
+                tvPointer?.setActive(connected)
+                if (connected) showTvHelp()
                 reviewPrompter.onConnectionChanged(connected)
                 if (connected) {
                     updateStatus("Connected - Streaming active")
@@ -1555,6 +1614,8 @@ class MainActivity : AppCompatActivity() {
                         // Update connection state flag
                         isConnected = connected
                         keyboardOverlay.setActive(connected)
+                        tvPointer?.setActive(connected)
+                        if (connected) showTvHelp()
                         reviewPrompter.onConnectionChanged(connected)
 
                         if (connected) {
