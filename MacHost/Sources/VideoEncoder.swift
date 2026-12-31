@@ -33,11 +33,11 @@ class VideoEncoder {
     private var quality: String = "medium"
     private var gamingBoost: Bool = false
     private var frameRate: Int = 60
-    /// Bitrate limit away from home (LinkPacer), nil on the local network.
-    private var linkLimitKbps: Int?
+    /// Bitrate limit over the air (LinkPacer), nil through the cable.
+    private var linkLimit: LinkPacer.Limit?
     private var lastPresentationTime = CMTime.invalid
     private let stateLock = OSAllocatedUnfairLock(initialState: EncoderState())
-    init(width: Int, height: Int, codec: StreamCodec = .hevc, bitrateMbps: Int = 20, quality: String = "ultralow", gamingBoost: Bool = false, frameRate: Int = 60, linkLimitKbps: Int? = nil) {
+    init(width: Int, height: Int, codec: StreamCodec = .hevc, bitrateMbps: Int = 20, quality: String = "ultralow", gamingBoost: Bool = false, frameRate: Int = 60, linkLimit: LinkPacer.Limit? = nil) {
         self.width = width
         self.height = height
         self.codec = codec
@@ -45,7 +45,7 @@ class VideoEncoder {
         self.quality = gamingBoost ? "ultralow" : quality
         self.gamingBoost = gamingBoost
         self.frameRate = frameRate
-        self.linkLimitKbps = linkLimitKbps
+        self.linkLimit = linkLimit
         setupCompressionSession()
     }
 
@@ -97,11 +97,11 @@ class VideoEncoder {
 
     /// Follow the connection. Safe from any thread. A new limit applies live;
     /// switching between home and away rebuilds the session.
-    func setLinkLimit(kbps: Int?) {
+    func setLinkLimit(_ limit: LinkPacer.Limit?) {
         sessionQueue.async { [weak self] in
-            guard let self, kbps != self.linkLimitKbps else { return }
-            let modeChanged = (kbps == nil) != (self.linkLimitKbps == nil)
-            self.linkLimitKbps = kbps
+            guard let self, limit != self.linkLimit else { return }
+            let modeChanged = (limit == nil) != (self.linkLimit == nil) || limit?.isRemote != self.linkLimit?.isRemote
+            self.linkLimit = limit
             if !modeChanged, let session = self.compressionSession {
                 self.setAverageBitRate(on: session)
             } else {
@@ -122,11 +122,13 @@ class VideoEncoder {
 
     @discardableResult
     private func setAverageBitRate(on session: VTCompressionSession) -> OSStatus {
-        if let linkLimitKbps {
-            // A hard cap too: a burst the connection cannot carry becomes delay.
-            let bytesPerSecond = linkLimitKbps * 1_000 / 8
-            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [bytesPerSecond * 3 / 2, 1] as CFArray)
-            return VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: (linkLimitKbps * 1_000) as CFNumber)
+        if let linkLimit {
+            let bitsPerSecond = min(linkLimit.kbps * 1_000, Self.averageBitRateBps(bitrateMbps: bitrateMbps, gamingBoost: gamingBoost))
+            if linkLimit.isRemote {
+                // A hard cap too: a burst the connection cannot carry becomes delay.
+                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [bitsPerSecond / 8 * 3 / 2, 1] as CFArray)
+            }
+            return VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: bitsPerSecond as CFNumber)
         }
         let bitrateBps = Self.averageBitRateBps(bitrateMbps: bitrateMbps, gamingBoost: gamingBoost)
         return VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: bitrateBps as CFNumber)
@@ -186,14 +188,10 @@ class VideoEncoder {
         // Frame rate settings
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: frameRate as CFNumber)
 
-        // Short-GOP IPP: 1 keyframe per second, P-frames in between.
-        // All-intra (every frame keyframe) was producing 3-5x more data than needed,
-        // saturating tablet decode/compose pipeline at high panel resolutions and
-        // starving Mac WindowServer with encoder load. Short-GOP IPP gives 99% of
-        // the resilience (frame loss recovery within 1 second) at a fraction of
-        // the per-frame cost. TCP over USB-C rarely drops, so 1s GOP is safe.
-        // Away from home keyframes are most of the data and TCP loses nothing: one every 10s.
-        let keyframeSeconds = linkLimitKbps == nil ? 1 : 10
+        // Keyframes are many times larger than the frames between them, so each
+        // one is a hiccup over the air. TCP loses nothing and the tablet asks
+        // for one when it needs it: they are only a safety net.
+        let keyframeSeconds = linkLimit?.isRemote == true ? 10 : 5
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: (frameRate * keyframeSeconds) as CFNumber)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: Double(keyframeSeconds) as CFNumber)
 
@@ -202,6 +200,9 @@ class VideoEncoder {
 
         // ALWAYS zero frame delay for real-time streaming (not just gaming boost)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: 0 as CFNumber)
+
+        // Fails harmlessly on encoders that have no such trade-off.
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
 
         // Quality based on preset
         let qualityValue: Float

@@ -3,30 +3,53 @@ import os
 
 /// Keeps the stream from running ahead of the network. The tablet confirms
 /// every frame it receives; when the oldest unconfirmed one gets late, new
-/// frames are skipped before they are encoded, so no delay piles up. Away from
-/// home (through a VPN) it also caps the frame rate and picks a bitrate the
-/// connection can carry. Thread safe; times are uptime nanoseconds.
+/// frames are skipped before they are encoded, so no delay piles up. Over the
+/// air it also picks a bitrate the connection can carry, and away from home
+/// (through a VPN) it caps the frame rate. Thread safe; times are uptime
+/// nanoseconds.
 final class LinkPacer {
-    static let startKbps = 3_000
-    static let minKbps = 800
-    static let maxKbps = 8_000
+    enum Link {
+        case cable
+        case wifi
+        case remote
+
+        /// Bitrate range in kbps. The cable needs none.
+        fileprivate var range: (start: Int, min: Int, max: Int)? {
+            switch self {
+            case .cable: return nil
+            case .wifi: return (40_000, 6_000, 100_000)
+            case .remote: return (3_000, 800, 8_000)
+            }
+        }
+
+        /// How much later than usual a frame may be before holding back.
+        fileprivate var slackNs: UInt64 {
+            self == .remote ? 140_000_000 : 60_000_000
+        }
+    }
+
+    struct Limit: Equatable, Sendable {
+        let kbps: Int
+        let isRemote: Bool
+    }
+
     static let remoteFrameIntervalNs: UInt64 = 1_000_000_000 / 30
 
     /// New bitrate limit. Called on whatever thread noticed the change.
-    var onLimitChanged: ((Int) -> Void)?
+    var onLimitChanged: ((Limit) -> Void)?
 
     private static let rateWindowNs: UInt64 = 1_000_000_000
     private static let latencyWindowNs: UInt64 = 10_000_000_000
 
     private struct State {
         var connection: ObjectIdentifier?
-        var isRemote = false
+        var link = Link.cable
         /// Send times of the frames the tablet has not confirmed, oldest first.
         var unconfirmed: [UInt64] = []
         /// Older tablet apps never confirm: they are not held back.
         var clientConfirms = false
         var lastAdmitted: UInt64 = 0
-        var limitKbps = LinkPacer.startKbps
+        var limitKbps = 0
 
         /// Fastest delivery seen lately: what the network takes when idle.
         var bestLatency: UInt64?
@@ -40,23 +63,23 @@ final class LinkPacer {
         func isLate(_ now: UInt64) -> Bool {
             guard clientConfirms, let oldest = unconfirmed.first, now > oldest else { return false }
             let base = min(bestLatency ?? .max, previousBestLatency ?? .max)
-            let slack: UInt64 = isRemote ? 200_000_000 : 120_000_000
-            return now - oldest > (base == .max ? 0 : base) + slack
+            return now - oldest > (base == .max ? 0 : base) + link.slackNs
         }
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    /// Bitrate limit, or nil on the local network, where the user's setting rules.
-    var limitKbps: Int? {
-        state.withLock { $0.isRemote ? $0.limitKbps : nil }
+    /// Bitrate limit, on top of the user's setting. Nil through the cable.
+    var limit: Limit? {
+        state.withLock { $0.link == .cable ? nil : Limit(kbps: $0.limitKbps, isRemote: $0.link == .remote) }
     }
 
-    func reset(connection: ObjectIdentifier, isRemote: Bool) {
+    func reset(connection: ObjectIdentifier, link: Link) {
         state.withLock {
             $0 = State()
             $0.connection = connection
-            $0.isRemote = isRemote
+            $0.link = link
+            $0.limitKbps = link.range?.start ?? 0
         }
     }
 
@@ -67,7 +90,7 @@ final class LinkPacer {
                 state.lateInWindow = true
                 return false
             }
-            if state.isRemote, now < state.lastAdmitted + Self.remoteFrameIntervalNs { return false }
+            if state.link == .remote, now < state.lastAdmitted + Self.remoteFrameIntervalNs { return false }
             state.lastAdmitted = now
             return true
         }
@@ -89,7 +112,7 @@ final class LinkPacer {
     }
 
     func frameConfirmed(now: UInt64) {
-        let newLimit = state.withLock { state -> Int? in
+        let newLimit = state.withLock { state -> Limit? in
             state.clientConfirms = true
             guard !state.unconfirmed.isEmpty else { return nil }
             let sent = state.unconfirmed.removeFirst()
@@ -107,23 +130,23 @@ final class LinkPacer {
 
     /// Once a second: down when frames arrived late, up while the limit is
     /// really being used. A still screen says nothing about the network.
-    private static func adjustRate(_ state: inout State, now: UInt64) -> Int? {
+    private static func adjustRate(_ state: inout State, now: UInt64) -> Limit? {
         if state.rateWindowStart == 0 { state.rateWindowStart = now }
         let elapsed = now - state.rateWindowStart
-        guard state.isRemote, elapsed >= rateWindowNs else { return nil }
+        guard let range = state.link.range, elapsed >= rateWindowNs else { return nil }
 
         let usedKbps = Int(UInt64(state.bytesInWindow) * 8 * 1_000_000 / elapsed)
         var limit = state.limitKbps
         if state.lateInWindow {
-            limit = max(minKbps, limit * 7 / 10)
+            limit = max(range.min, limit * 7 / 10)
         } else if usedKbps > limit * 6 / 10 {
-            limit = min(maxKbps, limit * 11 / 10)
+            limit = min(range.max, limit * 11 / 10)
         }
         state.rateWindowStart = now
         state.bytesInWindow = 0
         state.lateInWindow = false
         guard limit != state.limitKbps else { return nil }
         state.limitKbps = limit
-        return limit
+        return Limit(kbps: limit, isRemote: state.link == .remote)
     }
 }

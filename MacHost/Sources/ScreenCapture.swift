@@ -404,6 +404,11 @@ class ScreenCapture {
             // Backpressure: skip if encode queue already has 2+ frames pending
             let pending = OSAtomicAdd32(0, &self.pendingEncodes)
             if pending >= 2 {
+                // Kept, not dropped: it may be the last one before the screen goes still.
+                if let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
+                    self.lastPixelBuffer = imageBuffer
+                    self.hold(imageBuffer)
+                }
                 return
             }
 
@@ -434,17 +439,21 @@ class ScreenCapture {
             heldFrame.withLockUnchecked { $0 = nil }
             return true
         }
+        hold(frame)
+        return false
+    }
+
+    private func hold(_ frame: CVPixelBuffer) {
         let retryScheduled = heldFrame.withLockUnchecked { held -> Bool in
             let wasHolding = held != nil
             held = frame
             return wasHolding
         }
         if !retryScheduled { scheduleHeldFrame() }
-        return false
     }
 
     private func scheduleHeldFrame() {
-        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(15)) { [weak self] in
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(5)) { [weak self] in
             guard let self, self.isStreaming, let pacer = self.currentServer?.pacer else {
                 self?.heldFrame.withLockUnchecked { $0 = nil }
                 return
@@ -466,9 +475,9 @@ class ScreenCapture {
         }
     }
 
-    /// Bitrate limit for the current connection (nil at home).
-    func setLinkLimit(kbps: Int?) {
-        encoder?.setLinkLimit(kbps: kbps)
+    /// Bitrate limit for the current connection (nil through the cable).
+    func setLinkLimit(_ limit: LinkPacer.Limit?) {
+        encoder?.setLinkLimit(limit)
     }
 
     // MARK: - Start streaming
@@ -490,7 +499,7 @@ class ScreenCapture {
 
         let (width, height) = encodeSize(for: codec)
 
-        encoder = VideoEncoder(width: width, height: height, codec: codec, bitrateMbps: bitrateMbps, quality: quality, gamingBoost: gamingBoost, frameRate: frameRate, linkLimitKbps: server?.pacer.limitKbps)
+        encoder = VideoEncoder(width: width, height: height, codec: codec, bitrateMbps: bitrateMbps, quality: quality, gamingBoost: gamingBoost, frameRate: frameRate, linkLimit: server?.pacer.limit)
         encoder?.onEncodedFrame = { [weak server] data, timestamp, isKeyframe in
             server?.sendFrame(data, timestamp: timestamp, isKeyframe: isKeyframe)
         }
@@ -831,7 +840,7 @@ class ScreenCapture {
     private func rebuildEncoder() {
         let (width, height) = encodeSize(for: codec)
         let server = currentServer
-        let newEncoder = VideoEncoder(width: width, height: height, codec: codec, bitrateMbps: currentBitrateMbps, quality: currentQuality, gamingBoost: currentGamingBoost, frameRate: currentFrameRate, linkLimitKbps: server?.pacer.limitKbps)
+        let newEncoder = VideoEncoder(width: width, height: height, codec: codec, bitrateMbps: currentBitrateMbps, quality: currentQuality, gamingBoost: currentGamingBoost, frameRate: currentFrameRate, linkLimit: server?.pacer.limit)
         newEncoder.onEncodedFrame = { [weak server] data, timestamp, isKeyframe in
             server?.sendFrame(data, timestamp: timestamp, isKeyframe: isKeyframe)
         }

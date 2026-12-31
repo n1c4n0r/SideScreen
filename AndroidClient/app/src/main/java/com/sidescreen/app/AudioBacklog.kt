@@ -35,6 +35,6 @@ class AudioBacklog {
         const val SAMPLE_RATE = 48_000
         private const val BYTES_PER_MS = SAMPLE_RATE / 1000 * 2 * 2 // 16-bit stereo
         const val START_MS = 60
-        const val MAX_MS = 200
+        const val MAX_MS = 120
     }
 }

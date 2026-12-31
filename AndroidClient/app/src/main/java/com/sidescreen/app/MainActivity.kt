@@ -61,6 +61,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: PreferencesManager
     private lateinit var keyboardOverlay: KeyboardOverlay
     private lateinit var remotePointer: RemotePointer
+    private val wifiBoost by lazy { WifiBoost(this) }
     private val isTv by lazy { RemotePointer.isTv(this) }
     private var videoDecoder: VideoDecoder? = null
     private var streamClient: StreamClient? = null
@@ -1388,6 +1389,7 @@ class MainActivity : AppCompatActivity() {
                 isConnected = connected
                 keyboardOverlay.setActive(connected)
                 if (!connected) remotePointer.setActive(false)
+                wifiBoost.setActive(connected)
                 if (connected && isTv) activateRemotePointer(gamepad = false)
                 reviewPrompter.onConnectionChanged(connected)
                 if (connected) {
@@ -1674,6 +1676,7 @@ class MainActivity : AppCompatActivity() {
                         isConnected = connected
                         keyboardOverlay.setActive(connected)
                         if (!connected) remotePointer.setActive(false)
+                        wifiBoost.setActive(connected)
                         if (connected && isTv) activateRemotePointer(gamepad = false)
                         reviewPrompter.onConnectionChanged(connected)
 
@@ -1972,6 +1975,7 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         stopChecklistUpdates()
         cleanup()
+        wifiBoost.setActive(false)
     }
 
     // ==================== Connection Checklist ====================

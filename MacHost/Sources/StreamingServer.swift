@@ -202,8 +202,8 @@ class StreamingServer {
     var onKeyboardInput: ((KeyboardWire.Message) -> Void)?
     var onStats: ((Double, Double) -> Void)?
     let pacer = LinkPacer()
-    /// Bitrate limit of the connection: nil at home, set through a VPN.
-    var onLinkLimit: ((Int?) -> Void)?
+    /// Bitrate limit of the connection: nil through the cable.
+    var onLinkLimit: ((LinkPacer.Limit?) -> Void)?
     var onKeyframeRequested: ((Bool) -> Void)?
     // Whether host wants to receive touch events from client. Ping/pong is
     // handled regardless. When false, incoming touch frames are dropped
@@ -388,6 +388,8 @@ class StreamingServer {
     private static func makeTCPParameters() -> NWParameters {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
+        // Ahead of downloads and the like in the WiFi queues.
+        params.serviceClass = .interactiveVideo
 
         // Optimize TCP for low-latency streaming
         if let tcpOptions = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
@@ -485,12 +487,13 @@ class StreamingServer {
 
     private func beginExistingProtocol(on conn: NWConnection) {
         let isRemote = connectionIsRelayed || (!conn.endpoint.isLoopback && Self.isOverVPN(conn))
-        pacer.reset(connection: ObjectIdentifier(conn), isRemote: isRemote)
-        pacer.onLimitChanged = { [weak self] kbps in
-            debugLog("Connection limit: \(kbps) kbps")
-            self?.onLinkLimit?(kbps)
+        let isCable = conn.endpoint.isLoopback && !connectionIsRelayed
+        pacer.reset(connection: ObjectIdentifier(conn), link: isRemote ? .remote : isCable ? .cable : .wifi)
+        pacer.onLimitChanged = { [weak self] limit in
+            debugLog("Connection limit: \(limit.kbps) kbps")
+            self?.onLinkLimit?(limit)
         }
-        onLinkLimit?(pacer.limitKbps)
+        onLinkLimit?(pacer.limit)
         startReceivingTouch()
 
         // Give new clients a short chance to opt in before the first frame.

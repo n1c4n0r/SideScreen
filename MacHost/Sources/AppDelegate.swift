@@ -698,8 +698,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.handleTouch(x: x, y: y, action: action, pointerCount: pointerCount, x2: x2, y2: y2)
             }
 
-            streamingServer?.onLinkLimit = { [weak self] kbps in
-                self?.screenCapture?.setLinkLimit(kbps: kbps)
+            streamingServer?.onLinkLimit = { [weak self] limit in
+                self?.screenCapture?.setLinkLimit(limit)
             }
 
             streamingServer?.onKeyboardInput = { [weak self] message in
