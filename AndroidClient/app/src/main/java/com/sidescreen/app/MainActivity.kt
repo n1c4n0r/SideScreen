@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
@@ -59,9 +60,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: PreferencesManager
     private lateinit var keyboardOverlay: KeyboardOverlay
-
-    /** Solo en una tele. */
-    private var tvPointer: TvPointer? = null
+    private lateinit var remotePointer: RemotePointer
+    private val isTv by lazy { RemotePointer.isTv(this) }
     private var videoDecoder: VideoDecoder? = null
     private var streamClient: StreamClient? = null
 
@@ -139,7 +139,8 @@ class MainActivity : AppCompatActivity() {
         setupDraggableOverlay()
         setupSettingsButton()
         setupKeyboardOverlay()
-        if (TvPointer.isTv(this)) setupTv()
+        setupRemotePointer()
+        if (isTv) setupTv()
         restoreOverlayPosition()
         restoreSettingsButtonPosition()
         startChecklistUpdates()
@@ -702,7 +703,7 @@ class MainActivity : AppCompatActivity() {
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 
         val view = dialog.findViewById<View>(android.R.id.content)
-        if (tvPointer != null) TvPointer.highlightFocus(view)
+        RemotePointer.highlightFocus(view)
         val showStatsSwitch = view.findViewById<SwitchMaterial>(R.id.showStatsSwitch)
         val hideSettingsSwitch = view.findViewById<SwitchMaterial>(R.id.hideSettingsSwitch)
         val opacitySlider = view.findViewById<Slider>(R.id.opacitySlider)
@@ -892,7 +893,7 @@ class MainActivity : AppCompatActivity() {
             this,
             object : androidx.activity.OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (tvPointer != null && isStreamingUi) {
+                    if (isTv && isStreamingUi) {
                         showSettingsDialog()
                     } else if (isStreamingUi && prefs.hideSettingsButton &&
                         binding.settingsButton.visibility != View.VISIBLE
@@ -910,9 +911,9 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun setupTv() {
-        val pointer =
-            TvPointer(
+    private fun setupRemotePointer() {
+        remotePointer =
+            RemotePointer(
                 context = this,
                 sendTouch = { x, y, action ->
                     streamClient?.sendTouch(
@@ -922,40 +923,97 @@ class MainActivity : AppCompatActivity() {
                     )
                 },
                 openKeyboard = {
-                    keyboardOverlay.lastTouchY = (tvPointer?.pointerY ?: 0f) * binding.surfaceView.height
+                    keyboardOverlay.lastTouchY = remotePointer.pointerY * binding.surfaceView.height
                     keyboardOverlay.toggleKeyboard()
                 },
                 sendSpace = { streamClient?.sendKeyboardText(" ", 0) },
+                sendReturn = { streamClient?.sendKeyboardKey(KeyboardWire.KEY_RETURN, 0) },
             )
-        pointer.visibility = View.GONE
+        remotePointer.visibility = View.GONE
         addContentView(
-            pointer,
+            remotePointer,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
         )
-        tvPointer = pointer
+        RemotePointer.highlightFocus(binding.root)
+    }
 
-        // Una tele no tiene cable al Mac ni cámara para el QR.
+    /** Una tele no tiene cable al Mac ni cámara para el QR. */
+    private fun setupTv() {
         prefs.connectionMode = ConnectionMode.WIRELESS
         binding.modeToggleGroup.visibility = View.GONE
         binding.wirelessScanButton.visibility = View.GONE
         binding.wirelessRescanButton.visibility = View.GONE
-        TvPointer.highlightFocus(binding.root)
     }
 
-    private fun showTvHelp() {
-        if (tvPointer == null) return
+    /** En una tele el puntero está siempre; en la tablet, desde que se usa un mando. */
+    private fun activateRemotePointer(gamepad: Boolean) {
+        if (remotePointer.visibility == View.VISIBLE) return
+        remotePointer.setActive(true)
+        val help =
+            if (gamepad) {
+                "Stick: move · A: click (hold: drag) · B: right click · Right stick or L1/R1: scroll · " +
+                    "X: keyboard · Select: tools"
+            } else {
+                "Arrows: move · OK: click (hold: right click) · ⏪ ⏩: scroll · ☰: tools · Back: options"
+            }
         android.widget.Toast
-            .makeText(
-                this,
-                "Arrows: move · OK: click (hold: right click) · ⏪ ⏩: scroll · ☰: keyboard · Back: options",
-                android.widget.Toast.LENGTH_LONG,
-            ).show()
+            .makeText(this, help, android.widget.Toast.LENGTH_LONG)
+            .show()
+    }
+
+    private fun toggleTools() {
+        if (keyboardOverlay.toolsOpen) {
+            keyboardOverlay.closeTools()
+        } else {
+            // Suelta lo que hubiera pulsado: desde aquí el mando mueve la barra.
+            remotePointer.setActive(false)
+            remotePointer.setActive(true)
+            keyboardOverlay.openTools()
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val pointer = tvPointer
-        if (pointer != null && isConnected && !demoActive && pointer.handleKey(event)) return true
+        val gamepad = RemotePointer.isGamepad(event)
+        // Las flechas de un teclado de verdad siguen siendo flechas.
+        if (!isConnected || demoActive || !(isTv || gamepad)) return super.dispatchKeyEvent(event)
+
+        val firstDown = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_MENU -> {
+                if (firstDown) {
+                    activateRemotePointer(gamepad)
+                    toggleTools()
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> {
+                if (keyboardOverlay.toolsOpen) {
+                    // Al soltar, para que la suelta no le llegue ya al Mac.
+                    if (event.action == KeyEvent.ACTION_UP) keyboardOverlay.closeTools()
+                    return true
+                }
+            }
+        }
+        if (keyboardOverlay.toolsOpen) return super.dispatchKeyEvent(event)
+        if (RemotePointer.handles(event.keyCode)) {
+            // Antes de atenderla: al activarse, el puntero empieza de cero.
+            activateRemotePointer(gamepad)
+            remotePointer.handleKey(event)
+            return true
+        }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        val stick = event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.actionMasked == MotionEvent.ACTION_MOVE
+        // Con la barra abierta, Android convierte el joystick en flechas.
+        if (!stick || !isConnected || demoActive || keyboardOverlay.toolsOpen) {
+            return super.dispatchGenericMotionEvent(event)
+        }
+        activateRemotePointer(gamepad = true)
+        remotePointer.handleSticks(event)
+        return true
     }
 
     private fun setupKeyboardOverlay() {
@@ -975,7 +1033,8 @@ class MainActivity : AppCompatActivity() {
                     prefs.keyboardButtonX = x
                     prefs.keyboardButtonY = y
                 },
-                showButton = !TvPointer.isTv(this),
+                openOptions = { showSettingsDialog() },
+                showButton = !isTv,
             )
         addContentView(
             keyboardOverlay,
@@ -1328,8 +1387,8 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 isConnected = connected
                 keyboardOverlay.setActive(connected)
-                tvPointer?.setActive(connected)
-                if (connected) showTvHelp()
+                if (!connected) remotePointer.setActive(false)
+                if (connected && isTv) activateRemotePointer(gamepad = false)
                 reviewPrompter.onConnectionChanged(connected)
                 if (connected) {
                     updateStatus("Connected - Streaming active")
@@ -1614,8 +1673,8 @@ class MainActivity : AppCompatActivity() {
                         // Update connection state flag
                         isConnected = connected
                         keyboardOverlay.setActive(connected)
-                        tvPointer?.setActive(connected)
-                        if (connected) showTvHelp()
+                        if (!connected) remotePointer.setActive(false)
+                        if (connected && isTv) activateRemotePointer(gamepad = false)
                         reviewPrompter.onConnectionChanged(connected)
 
                         if (connected) {

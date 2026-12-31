@@ -38,6 +38,7 @@ class KeyboardOverlay(
     private val shiftVideo: (Float) -> Unit,
     private val loadPosition: () -> Pair<Float, Float>,
     private val savePosition: (Float, Float) -> Unit,
+    private val openOptions: () -> Unit,
     /** En una tele el teclado se abre con el mando. */
     showButton: Boolean = true,
 ) : FrameLayout(context) {
@@ -54,6 +55,11 @@ class KeyboardOverlay(
     private var deadKey = 0
     private var imeHeight = 0
     private var imeVisible = false
+
+    /** La barra está abierta para manejarla con un mando, sin teclado. */
+    var toolsOpen = false
+        private set
+    private val tools = mutableListOf<TextView>()
     private val composer =
         ImeTextComposer(
             sendText = ::typeText,
@@ -66,14 +72,17 @@ class KeyboardOverlay(
         addView(strip, LayoutParams(LayoutParams.MATCH_PARENT, dp(STRIP_HEIGHT_DP), Gravity.BOTTOM))
         addView(button, LayoutParams(dp(BUTTON_SIZE_DP), dp(BUTTON_SIZE_DP)))
         fillStrip()
-        strip.visibility = View.GONE
+        updateStrip()
         visibility = View.GONE
         if (!showButton) button.visibility = View.GONE
     }
 
     /** Show the button while streaming; hide everything otherwise. */
     fun setActive(active: Boolean) {
-        if (!active) closeKeyboard()
+        if (!active) {
+            closeTools()
+            closeKeyboard()
+        }
         visibility = if (active) View.VISIBLE else View.GONE
         if (active) post { placeButton() }
     }
@@ -116,8 +125,27 @@ class KeyboardOverlay(
         }
     }
 
+    /** Abre la barra para recorrerla con un mando: teclas, teclado y opciones. */
+    fun openTools() {
+        toolsOpen = true
+        updateStrip()
+        tools.first().requestFocus()
+    }
+
+    fun closeTools() {
+        toolsOpen = false
+        updateStrip()
+    }
+
+    private fun updateStrip() {
+        strip.visibility = if (imeVisible || toolsOpen) View.VISIBLE else View.GONE
+        tools.forEach { it.isFocusable = toolsOpen }
+        // Con el dedo ya hay botones para esto.
+        tools.take(TOOLS_ONLY).forEach { it.visibility = if (toolsOpen) View.VISIBLE else View.GONE }
+    }
+
     private fun onKeyboardChanged(opening: Boolean) {
-        strip.visibility = if (imeVisible) View.VISIBLE else View.GONE
+        updateStrip()
         strip.translationY = -imeHeight.toFloat()
         if (imeVisible) {
             val covered = (imeHeight + dp(STRIP_HEIGHT_DP)).toFloat()
@@ -141,6 +169,7 @@ class KeyboardOverlay(
         if (imeVisible) {
             closeKeyboard()
         } else {
+            closeTools()
             input.requestFocus()
             inputManager.showSoftInput(input, 0)
         }
@@ -322,6 +351,7 @@ class KeyboardOverlay(
                     setTextColor(Color.WHITE)
                     setOnClickListener { onTap() }
                 }
+            tools += key
             row.addView(key, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, 1f))
             return key
         }
@@ -342,6 +372,8 @@ class KeyboardOverlay(
             modifierKeys[modifier] = add(label) { setModifiers(modifiers xor modifier) }
         }
 
+        add("⌨") { toggleKeyboard() }
+        add("⚙") { openOptions() }
         addKey("esc", KeyboardWire.KEY_ESCAPE)
         addKey("tab", KeyboardWire.KEY_TAB)
         addModifier("⇧", KeyboardWire.MOD_SHIFT)
@@ -458,6 +490,9 @@ class KeyboardOverlay(
         const val BUTTON_SIZE_DP = 56
         const val BUTTON_MARGIN_DP = 24
         const val STRIP_HEIGHT_DP = 48
+
+        /** Los primeros botones de la barra, que solo salen con un mando. */
+        const val TOOLS_ONLY = 2
         const val KEY_MIN_WIDTH_DP = 52
         const val COMFORT_ZONE = 0.8f
         val PANEL_COLOR = Color.argb(0xE6, 0x1C, 0x1C, 0x1E)
