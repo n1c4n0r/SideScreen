@@ -14,6 +14,8 @@ main() {
     if ! SIDESCREEN_NATIVE=1 ./scripts/build_mac.sh >"$log" 2>&1; then
         echo "No ha compilado. Copia esto:"
         grep "error:" "$log" | sort -u || tail -20 "$log"
+        # Al compilar se cierra: se vuelve a abrir la que había.
+        open /Applications/SideScreen.app || true
         exit 1
     fi
 
